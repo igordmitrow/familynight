@@ -2389,6 +2389,14 @@ a {
     background: #e2e5db;
     color: #43553f;
   }
+  .guest-mobile-nav .guest-home-link {
+    flex: 0 0 auto;
+    color: #43553f;
+    font-weight: 600;
+    border-right: 1px solid #d8d6cc;
+    margin-right: 4px;
+    padding-right: 13px;
+  }
   .booking-card {
     padding: 16px;
     gap: 11px;
@@ -3536,6 +3544,47 @@ a {
     min-height: 44px;
     padding: 0 11px;
     font-size: 10px;
+  }
+}
+
+@media (max-width: 760px) {
+  .hero {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    height: auto;
+    min-height: 0;
+    padding: 120px 6% 46px;
+  }
+  .hero-copy {
+    width: 100%;
+    max-width: none;
+    flex: 0 0 auto;
+  }
+  .hero-meta {
+    position: static;
+    flex-wrap: wrap;
+    margin-top: 24px;
+  }
+  .hero-art {
+    position: relative;
+    inset: auto;
+    align-self: flex-end;
+    width: min(68%, 360px);
+    height: 300px;
+    min-height: 0;
+    margin: 38px 1% 0 0;
+  }
+}
+
+@media (max-width: 430px) {
+  .hero {
+    padding-top: 112px;
+  }
+  .hero-art {
+    width: 72%;
+    height: 280px;
+    margin-top: 32px;
   }
 }
 @media (max-width: 430px) {

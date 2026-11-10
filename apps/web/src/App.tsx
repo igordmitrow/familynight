@@ -1089,18 +1089,11 @@ function App() {
     }
   }
 
-  async function leave() {
-    try {
-      await fetch(`${API}/auth/guest/logout`, {
-        method: "POST",
-        credentials: "include",
-      });
-    } catch {
-      /* session cookie will expire */
-    }
-    setProfile(null);
+  function returnHome() {
     setGuest(false);
     setFileName("");
+    setMobileMenu(false);
+    window.scrollTo(0, 0);
   }
 
   async function submitPhoto() {
@@ -1204,9 +1197,24 @@ function App() {
     }
   }
 
-  const openLogin = () => {
-    setLoginOpen(true);
+  const openLogin = async () => {
     setMobileMenu(false);
+    if (profile) {
+      try {
+        const response = await fetch(`${API}/auth/guest/me`, {
+          credentials: "include",
+        });
+        if (response.ok) {
+          setProfile((await response.json()) as GuestProfile);
+          setGuest(true);
+          return;
+        }
+      } catch {
+        /* Show the code form if the saved session cannot be restored. */
+      }
+      setProfile(null);
+    }
+    setLoginOpen(true);
   };
 
   if (qrToken) return <QROrderPage token={qrToken} />;
@@ -1249,7 +1257,7 @@ function App() {
               className="button button-dark top-login"
               onClick={openLogin}
             >
-              <LockKeyhole size={15} /> Увійти за кодом
+              <LockKeyhole size={15} /> {profile ? "До кабінету" : "Увійти за кодом"}
             </button>
             <button
               className="icon-button mobile-toggle"
@@ -1431,7 +1439,7 @@ function App() {
                 </h2>
               </div>
               <button className="button button-light" onClick={openLogin}>
-                Заходь за кодом <ArrowRight size={16} />
+                {profile ? "До кабінету" : "Заходь за кодом"} <ArrowRight size={16} />
               </button>
             </section>
           </main>
@@ -1453,7 +1461,14 @@ function App() {
       ) : (
         <div className="app-shell">
           <aside className="sidebar">
-            <a className="wordmark" href="#home" onClick={() => leave()}>
+            <a
+              className="wordmark"
+              href="#top"
+              onClick={(event) => {
+                event.preventDefault();
+                returnHome();
+              }}
+            >
               <span className="mark">
                 <Heart size={16} fill="currentColor" />
               </span>
@@ -1513,7 +1528,7 @@ function App() {
                 <span /> Ти серед своїх
               </span>
             </div>
-            <button className="logout" onClick={leave}>
+            <button className="logout" onClick={returnHome}>
               <ArrowLeft size={15} /> На головну
             </button>
           </aside>
@@ -1537,6 +1552,10 @@ function App() {
               className="guest-mobile-nav"
               aria-label="Розділи кабінету — прокрутіть убік для решти"
             >
+              <button className="guest-home-link" onClick={returnHome}>
+                <ArrowLeft size={15} />
+                На головну
+              </button>
               <button
                 className={tab === "mission" ? "active" : ""}
                 onClick={() => setTab("mission")}

@@ -8,6 +8,8 @@
     "dev:api": "npm run start:dev --workspace @family-night/api",
     "db:seed": "npm run db:seed --workspace @family-night/api",
     "db:sync": "npm run db:sync --workspace @family-night/api",
+    "db:generate": "npm run db:generate --workspace @family-night/api",
+    "db:migrate": "npm run db:migrate --workspace @family-night/api",
     "build": "npm run build --workspace @family-night/web && npm run build --workspace @family-night/api"
   }
 }

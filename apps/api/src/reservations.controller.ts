@@ -10,6 +10,10 @@ function validWindow(startInput: string, endInput: string) {
   return { startsAt, endsAt };
 }
 const ACTIVE = [ReservationStatus.PENDING, ReservationStatus.CONFIRMED];
+function isReservationConflict(error: unknown) {
+  const code = (error as { code?: string })?.code;
+  return code === '40001' || code === '40P01' || code === '23P01';
+}
 
 @Controller('reservations')
 export class ReservationsController {
@@ -39,7 +43,7 @@ export class ReservationsController {
       });
     } catch (error) {
       if (error instanceof ConflictException) throw error;
-      if ((error as { code?: string })?.code === '40001' || (error as { code?: string })?.code === '40P01') throw new ConflictException('Стіл щойно забронювали. Оновіть доступність.');
+      if (isReservationConflict(error)) throw new ConflictException('Цей стіл щойно забронювали. Оновіть доступність.');
       throw error;
     }
   }
@@ -66,6 +70,13 @@ export class ReservationAdminController {
     if (!body?.status || !Object.values(ReservationStatus).includes(body.status)) throw new BadRequestException('Невідомий статус бронювання.');
     const repo = this.db.repo(Reservation); const reservation = await repo.findOneBy({ id });
     if (!reservation) throw new BadRequestException('Бронювання не знайдено.');
-    reservation.status = body.status; await repo.save(reservation); return { id, status: reservation.status };
+    reservation.status = body.status;
+    try {
+      await repo.save(reservation);
+    } catch (error) {
+      if (isReservationConflict(error)) throw new ConflictException('Цей стіл уже заброньований на вибраний час.');
+      throw error;
+    }
+    return { id, status: reservation.status };
   }
 }
