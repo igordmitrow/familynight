@@ -93,6 +93,7 @@ export class MenuItem extends CuidEntity {
   @Column('text', { nullable: true }) description!: string | null;
   @Column('text') category!: string;
   @Column('integer') priceCents!: number;
+  @Column('text', { array: true, nullable: true }) allergens!: string[] | null;
   @Column('boolean', { default: true }) available!: boolean;
   @Column('integer', { default: 0 }) sortOrder!: number;
   @OneToMany(() => OrderItem, (i) => i.menuItem) orderItems?: OrderItem[];

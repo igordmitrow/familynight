@@ -53,6 +53,7 @@ type ApiMenuItem = {
   name: string;
   description: string | null;
   category: string;
+  allergens: string[] | null;
 };
 type DiningOption = { id: string; label: string; capacity: number };
 type ScheduleData = {
@@ -92,8 +93,31 @@ type PendingPhoto = {
   assignment: { riddleText: string };
   preview?: string;
 };
+type StaffReservation = {
+  id: string;
+  startsAt: string;
+  endsAt: string;
+  guests: number;
+  status: "PENDING" | "CONFIRMED";
+  note: string | null;
+  table: { id: string; label: string };
+  guest: { displayName: string };
+};
+type GuestReservation = {
+  id: string;
+  startsAt: string;
+  endsAt: string;
+  guests: number;
+  status: "PENDING" | "CONFIRMED" | "CANCELLED";
+  note: string | null;
+  tableId: string;
+  table: { id: string; label: string; capacity: number };
+};
 const API = import.meta.env.VITE_API_URL ?? "http://localhost:3000/api";
 const TRAILER_URL = import.meta.env.VITE_TRAILER_URL ?? "";
+const allergenInfo = (allergens: string[] | null) => allergens?.length
+  ? `Алергени: ${allergens.join(", ")}. Точний склад уточнюйте у персоналу.`
+  : "Алергенна інформація не вказана — уточніть у персоналу.";
 
 const menuItems = [
   {
@@ -116,9 +140,13 @@ const menuItems = [
 function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
   const [key, setKey] = useState("");
   const [savedKey, setSavedKey] = useState("");
-  const [section, setSection] = useState<"orders" | "photos">("orders");
+  const [authorizing, setAuthorizing] = useState(false);
+  const [section, setSection] = useState<"orders" | "photos" | "reservations">("orders");
   const [orders, setOrders] = useState<StaffOrder[]>([]);
   const [photos, setPhotos] = useState<PendingPhoto[]>([]);
+  const [reservations, setReservations] = useState<StaffReservation[]>([]);
+  const [reservationsLoading, setReservationsLoading] = useState(false);
+  const [reservationActionId, setReservationActionId] = useState<string | null>(null);
   const [menu, setMenu] = useState<ApiMenuItem[]>([]);
   const [statusMessage, setStatusMessage] = useState("");
   const [guestName, setGuestName] = useState("");
@@ -135,6 +163,65 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
       : mode === "waiter"
         ? "Сторінка офіціанта"
         : "Службова панель";
+  const reservationStats = {
+    tables: new Set(reservations.map((reservation) => reservation.table.id)).size,
+    guests: reservations.reduce((total, reservation) => total + reservation.guests, 0),
+    pending: reservations.filter((reservation) => reservation.status === "PENDING").length,
+    confirmed: reservations.filter((reservation) => reservation.status === "CONFIRMED").length,
+  };
+
+  async function authorizeStaff() {
+    const candidate = key.trim();
+    if (!candidate || authorizing) return;
+    setAuthorizing(true);
+    setStatusMessage("");
+    try {
+      const response = await fetch(API + "/organizer/orders", {
+        headers: { "x-organizer-key": candidate },
+      });
+      if (response.status === 401 || response.status === 403) {
+        setStatusMessage("Неправильний ключ доступу. Перевір його та спробуй ще раз.");
+        return;
+      }
+      if (!response.ok) throw new Error("Службовий API тимчасово недоступний.");
+      setOrders((await response.json()) as StaffOrder[]);
+      setSavedKey(candidate);
+    } catch (error) {
+      setStatusMessage(
+        error instanceof Error ? error.message : "Не вдалося перевірити ключ доступу.",
+      );
+    } finally {
+      setAuthorizing(false);
+    }
+  }
+
+  async function updateReservationStatus(reservationId: string, status: "CONFIRMED" | "CANCELLED") {
+    if (status === "CANCELLED") {
+      const reservation = reservations.find((item) => item.id === reservationId);
+      if (!window.confirm(`Скасувати бронювання столу «${reservation?.table.label ?? ""}»?`)) return;
+    }
+    setReservationActionId(reservationId);
+    setStatusMessage("");
+    try {
+      const response = await fetch(`${API}/organizer/reservations/${reservationId}/status`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ status }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Не вдалося оновити бронювання.");
+      setReservations((current) => status === "CANCELLED"
+        ? current.filter((reservation) => reservation.id !== reservationId)
+        : current.map((reservation) => reservation.id === reservationId
+            ? { ...reservation, status: "CONFIRMED" }
+            : reservation));
+      setStatusMessage(status === "CONFIRMED" ? "Бронювання підтверджено." : "Бронювання скасовано.");
+    } catch (error) {
+      setStatusMessage(error instanceof Error ? error.message : "Не вдалося оновити бронювання.");
+    } finally {
+      setReservationActionId(null);
+    }
+  }
 
   useEffect(() => {
     if (!savedKey || (mode === "organizer" && section !== "orders")) return;
@@ -155,6 +242,35 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
           );
       }
     };
+    void load();
+    const timer = window.setInterval(load, 8000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [savedKey, section, mode]);
+
+  useEffect(() => {
+    if (!savedKey || mode !== "organizer" || section !== "reservations") return;
+    let active = true;
+    const load = async () => {
+      try {
+        const response = await fetch(API + "/organizer/reservations", { headers });
+        if (!response.ok) throw new Error("Не вдалося завантажити бронювання.");
+        const data = (await response.json()) as StaffReservation[];
+        if (active) {
+          setReservations(data);
+          setReservationsLoading(false);
+          setStatusMessage("");
+        }
+      } catch (error) {
+        if (active) {
+          setReservationsLoading(false);
+          setStatusMessage(error instanceof Error ? error.message : "API недоступний.");
+        }
+      }
+    };
+    setReservationsLoading(true);
     void load();
     const timer = window.setInterval(load, 8000);
     return () => {
@@ -198,14 +314,6 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
       urls.forEach(URL.revokeObjectURL);
     };
   }, [savedKey, section, mode]);
-
-  useEffect(() => {
-    if (savedKey && mode !== "kitchen")
-      fetch(API + "/menu")
-        .then((response) => (response.ok ? response.json() : []))
-        .then(setMenu)
-        .catch(() => undefined);
-  }, [savedKey, mode]);
 
   async function updateStatus(orderId: string, status: string) {
     const response = await fetch(
@@ -458,19 +566,21 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
               type="password"
               value={key}
               onChange={(event) => setKey(event.target.value)}
-              onKeyDown={(event) => event.key === "Enter" && setSavedKey(key)}
+              onKeyDown={(event) => event.key === "Enter" && void authorizeStaff()}
               autoComplete="current-password"
             />
           </label>
+          {statusMessage && (
+            <div className="staff-message staff-login-error" role="alert">
+              {statusMessage}
+            </div>
+          )}
           <button
             className="button button-dark"
-            onClick={() => {
-              setSavedKey(key);
-              setStatusMessage("");
-            }}
-            disabled={!key}
+            onClick={() => void authorizeStaff()}
+            disabled={!key.trim() || authorizing}
           >
-            Відкрити сторінку <ArrowRight size={16} />
+            {authorizing ? "Перевіряємо ключ…" : "Відкрити сторінку"} {!authorizing && <ArrowRight size={16} />}
           </button>
           <small>Ключ зберігається лише в пам’яті цієї вкладки.</small>
         </section>
@@ -521,6 +631,16 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
                 }}
               >
                 Фото на перевірку{photos.length > 0 && <b>{photos.length}</b>}
+              </button>
+              <button
+                className={section === "reservations" ? "active" : ""}
+                onClick={() => {
+                  setSection("reservations");
+                  setReservationsLoading(true);
+                  setStatusMessage("");
+                }}
+              >
+                Їдальня{reservations.length > 0 && <b>{reservations.length}</b>}
               </button>
             </nav>
           )}
@@ -579,6 +699,94 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
               )}
             </div>
           )}
+          {mode === "organizer" && section === "reservations" && (
+            <section className="staff-reservations">
+              <div className="staff-section-head">
+                <h2>Бронювання їдальні</h2>
+                <span>Оновлюється кожні 8 секунд</span>
+              </div>
+              <div className="reservation-stat-grid">
+                <article className="reservation-stat">
+                  <span>Столів із бронюваннями</span>
+                  <strong>{reservationStats.tables}</strong>
+                </article>
+                <article className="reservation-stat">
+                  <span>Гостей у бронюваннях</span>
+                  <strong>{reservationStats.guests}</strong>
+                </article>
+                <article className="reservation-stat">
+                  <span>Очікують підтвердження</span>
+                  <strong>{reservationStats.pending}</strong>
+                </article>
+                <article className="reservation-stat">
+                  <span>Підтверджено</span>
+                  <strong>{reservationStats.confirmed}</strong>
+                </article>
+              </div>
+              {reservationsLoading && reservations.length === 0 ? (
+                <div className="staff-empty">Завантажуємо бронювання…</div>
+              ) : reservations.length === 0 ? (
+                <div className="staff-empty">Активних бронювань поки немає.</div>
+              ) : (
+                <div className="reservation-list">
+                  {reservations.map((reservation) => (
+                    <article className="reservation-row" key={reservation.id}>
+                      <div className="reservation-when">
+                        <strong>
+                          {new Date(reservation.startsAt).toLocaleDateString("uk-UA", {
+                            weekday: "short",
+                            day: "numeric",
+                            month: "short",
+                            timeZone: "Europe/Kyiv",
+                          })}
+                        </strong>
+                        <span>
+                          {new Date(reservation.startsAt).toLocaleTimeString("uk-UA", {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            timeZone: "Europe/Kyiv",
+                          })}–{new Date(reservation.endsAt).toLocaleTimeString("uk-UA", {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            timeZone: "Europe/Kyiv",
+                          })}
+                        </span>
+                      </div>
+                      <div className="reservation-guest">
+                        <strong>{reservation.guest.displayName}</strong>
+                        {reservation.note && <span>{reservation.note}</span>}
+                      </div>
+                      <div className="reservation-table-info">
+                        <span>{reservation.table.label}</span>
+                        <strong><Users size={14} /> {reservation.guests} гостей</strong>
+                      </div>
+                      <span className={`reservation-status ${reservation.status.toLowerCase()}`}>
+                        {reservation.status === "CONFIRMED" ? "Підтверджено" : "Очікує"}
+                      </span>
+                      <div className="reservation-actions">
+                        {reservation.status === "PENDING" && (
+                          <button
+                            className="reservation-confirm"
+                            disabled={reservationActionId === reservation.id}
+                            onClick={() => void updateReservationStatus(reservation.id, "CONFIRMED")}
+                          >
+                            <Check size={14} /> Підтвердити
+                          </button>
+                        )}
+                        <button
+                          className="reservation-cancel"
+                          disabled={reservationActionId === reservation.id}
+                          onClick={() => void updateReservationStatus(reservation.id, "CANCELLED")}
+                        >
+                          <X size={14} /> Скасувати
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
         </div>
       )}
     </main>
@@ -595,10 +803,14 @@ function QROrderPage({ token }: { token: string }) {
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [dataRetry, setDataRetry] = useState(0);
   const [sending, setSending] = useState(false);
   const [confirmed, setConfirmed] = useState<string | null>(null);
 
   useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
     Promise.all([
       fetch(`${API}/orders/table/${encodeURIComponent(token)}`),
       fetch(`${API}/menu`),
@@ -607,15 +819,17 @@ function QROrderPage({ token }: { token: string }) {
         const tableData = await tableResponse.json();
         if (!tableResponse.ok)
           throw new Error(tableData.message || "QR-код не знайдено.");
-        setTable(tableData);
-        if (menuResponse.ok) setItems(await menuResponse.json());
+        if (active) setTable(tableData);
+        if (!menuResponse.ok) throw new Error("Меню тимчасово не завантажилося.");
+        const menuData = await menuResponse.json() as ApiMenuItem[];
+        if (active) {
+          setItems(menuData);
+        }
       })
-      .catch((err) =>
-        setError(
-          err instanceof Error ? err.message : "Не вдалося завантажити меню.",
-        ),
-      )
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : "Не вдалося завантажити меню.");
+      })
+      .finally(() => { if (active) setLoading(false); });
     fetch(`${API}/auth/guest/me`, { credentials: "include" })
       .then(async (response) => {
         if (response.ok) {
@@ -626,7 +840,8 @@ function QROrderPage({ token }: { token: string }) {
         }
       })
       .catch(() => undefined);
-  }, [token]);
+    return () => { active = false; };
+  }, [token, dataRetry]);
 
   const count = Object.values(quantities).reduce(
     (sum, value) => sum + value,
@@ -684,6 +899,9 @@ function QROrderPage({ token }: { token: string }) {
           <div className="qr-error">
             <h1>Ой, цей код не працює.</h1>
             <p>{error}</p>
+            <button className="button button-dark" onClick={() => setDataRetry((value) => value + 1)}>
+              Спробувати ще раз <ArrowRight size={15} />
+            </button>
             <a href="/">На головну</a>
           </div>
         ) : confirmed ? (
@@ -727,7 +945,12 @@ function QROrderPage({ token }: { token: string }) {
             </div>
             {items.length === 0 ? (
               <div className="qr-error">
-                Меню поки не заповнили. Поклич, будь ласка, офіціанта.
+                <p>{error || "Меню поки не заповнили. Поклич, будь ласка, офіціанта."}</p>
+                {error && (
+                  <button className="button button-dark" onClick={() => setDataRetry((value) => value + 1)}>
+                    Спробувати ще раз <ArrowRight size={15} />
+                  </button>
+                )}
               </div>
             ) : (
               <>
@@ -742,6 +965,7 @@ function QROrderPage({ token }: { token: string }) {
                             <div>
                               <strong>{item.name}</strong>
                               <p>{item.description}</p>
+                              <small className="menu-allergen-info">{allergenInfo(item.allergens)}</small>
                             </div>
                             <div className="qr-quantity">
                               <button
@@ -856,9 +1080,15 @@ function App() {
   const [photoReviewStatus, setPhotoReviewStatus] =
     useState<PhotoReviewStatus>("NONE");
   const [selectedPhoto, setSelectedPhoto] = useState<GalleryPhoto | null>(null);
+  const [galleryLoading, setGalleryLoading] = useState(false);
+  const [galleryError, setGalleryError] = useState("");
+  const [galleryRetry, setGalleryRetry] = useState(0);
   const [guestOrders, setGuestOrders] = useState<GuestOrder[]>([]);
   const [ordersError, setOrdersError] = useState("");
   const [catalog, setCatalog] = useState<ApiMenuItem[] | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState("");
+  const [catalogRetry, setCatalogRetry] = useState(0);
   const [scheduleData, setScheduleData] = useState<ScheduleData | null>(null);
   const [bookingStart, setBookingStart] = useState("");
   const [bookingDuration, setBookingDuration] = useState(90);
@@ -873,15 +1103,22 @@ function App() {
     startsAt: string;
     status: string;
   } | null>(null);
+  const [myReservations, setMyReservations] = useState<GuestReservation[]>([]);
+  const [myReservationsLoading, setMyReservationsLoading] = useState(false);
+  const [myReservationsError, setMyReservationsError] = useState("");
+  const [myReservationNotice, setMyReservationNotice] = useState("");
+  const [myReservationActionId, setMyReservationActionId] = useState<string | null>(null);
+  const [editingReservationId, setEditingReservationId] = useState<string | null>(null);
   const [mobileMenu, setMobileMenu] = useState(false);
 
   const displayMenu =
     catalog === null
-      ? menuItems.map((group) => ({
+      ? catalogLoading || catalogError ? [] : menuItems.map((group) => ({
           category: group.category,
           items: group.items.map(([name, description]) => ({
             name,
             description,
+            allergens: null as string[] | null,
           })),
         }))
       : Array.from(new Set(catalog.map((item) => item.category))).map(
@@ -892,6 +1129,7 @@ function App() {
               .map((item) => ({
                 name: item.name,
                 description: item.description ?? "",
+                allergens: item.allergens,
               })),
           }),
         );
@@ -929,12 +1167,31 @@ function App() {
   }, []);
 
   useEffect(() => {
-    fetch(`${API}/menu`)
+    const controller = new AbortController();
+    let active = true;
+    setCatalogLoading(true);
+    fetch(`${API}/menu`, { signal: controller.signal })
       .then(async (response) => {
-        if (response.ok) setCatalog((await response.json()) as ApiMenuItem[]);
+        if (!response.ok) throw new Error("Меню тимчасово не завантажилося.");
+        const data = await response.json() as ApiMenuItem[];
+        if (active) {
+          setCatalog(data);
+          setCatalogError("");
+        }
       })
-      .catch(() => undefined);
-  }, []);
+      .catch((error) => {
+        if (active && !controller.signal.aborted) {
+          setCatalogError(error instanceof Error ? error.message : "Не вдалося завантажити меню.");
+        }
+      })
+      .finally(() => {
+        if (active) setCatalogLoading(false);
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [catalogRetry]);
 
   useEffect(() => {
     fetch(`${API}/schedule`)
@@ -949,36 +1206,49 @@ function App() {
     if (!guest || tab !== "gallery") return;
     const controller = new AbortController();
     let objectUrls: string[] = [];
+    setGalleryLoading(true);
+    setGalleryError("");
     (async () => {
       try {
         const response = await fetch(`${API}/photos`, {
           credentials: "include",
           signal: controller.signal,
         });
-        if (!response.ok) return;
+        if (!response.ok) throw new Error(response.status === 401 ? "Сесія завершилася. Увійди ще раз." : "Не вдалося завантажити галерею.");
         const metadata = (await response.json()) as GalleryPhoto[];
+        let failedFiles = 0;
         const loaded = await Promise.all(
           metadata.map(async (photo) => {
             const image = await fetch(`${API}/photos/${photo.id}/file`, {
               credentials: "include",
               signal: controller.signal,
             });
-            if (!image.ok) return photo;
+            if (!image.ok) {
+              failedFiles += 1;
+              return photo;
+            }
             const url = URL.createObjectURL(await image.blob());
             objectUrls.push(url);
             return { ...photo, fileUrl: url };
           }),
         );
-        if (!controller.signal.aborted) setGalleryPhotos(loaded);
-      } catch {
-        /* keep the gallery empty when the API is unavailable */
+        if (!controller.signal.aborted) {
+          setGalleryPhotos(loaded);
+          if (failedFiles > 0) setGalleryError("Деякі фото не завантажилися.");
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setGalleryError(error instanceof Error ? error.message : "Не вдалося завантажити галерею.");
+        }
+      } finally {
+        if (!controller.signal.aborted) setGalleryLoading(false);
       }
     })();
     return () => {
       controller.abort();
       objectUrls.forEach(URL.revokeObjectURL);
     };
-  }, [guest, tab]);
+  }, [guest, tab, galleryRetry]);
 
   useEffect(() => {
     if (!guest) {
@@ -1043,6 +1313,46 @@ function App() {
     };
     void load();
     const timer = window.setInterval(load, 8000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [guest, tab]);
+
+  async function fetchMyReservations() {
+    const response = await fetch(`${API}/reservations/mine`, { credentials: "include" });
+    if (!response.ok) throw new Error("Не вдалося завантажити ваші бронювання.");
+    return await response.json() as GuestReservation[];
+  }
+
+  async function refreshMyReservations() {
+    try {
+      setMyReservations(await fetchMyReservations());
+      setMyReservationsError("");
+    } catch (error) {
+      setMyReservationsError(error instanceof Error ? error.message : "Сервер наразі недоступний.");
+    }
+  }
+
+  useEffect(() => {
+    if (!guest || tab !== "reservation") return;
+    let active = true;
+    const load = async () => {
+      try {
+        const data = await fetchMyReservations();
+        if (active) {
+          setMyReservations(data);
+          setMyReservationsError("");
+        }
+      } catch (error) {
+        if (active) setMyReservationsError(error instanceof Error ? error.message : "Сервер наразі недоступний.");
+      } finally {
+        if (active) setMyReservationsLoading(false);
+      }
+    };
+    setMyReservationsLoading(true);
+    void load();
+    const timer = window.setInterval(load, 15000);
     return () => {
       active = false;
       window.clearInterval(timer);
@@ -1127,6 +1437,46 @@ function App() {
     }
   }
 
+  function editMyReservation(reservation: GuestReservation) {
+    const startsAt = new Date(reservation.startsAt);
+    const endsAt = new Date(reservation.endsAt);
+    const localStart = new Date(startsAt.getTime() - startsAt.getTimezoneOffset() * 60_000);
+    setEditingReservationId(reservation.id);
+    setReservationDone(null);
+    setBookingStart(localStart.toISOString().slice(0, 16));
+    setBookingDuration(Math.round((endsAt.getTime() - startsAt.getTime()) / 60_000));
+    setBookingGuests(reservation.guests);
+    setBookingNote(reservation.note ?? "");
+    setAvailableTables([]);
+    setSelectedTable("");
+    setBookingError("");
+    setMyReservationNotice("");
+  }
+
+  async function cancelMyReservation(reservation: GuestReservation) {
+    if (!window.confirm(`Скасувати бронювання столу «${reservation.table.label}»?`)) return;
+    setMyReservationActionId(reservation.id);
+    setMyReservationsError("");
+    setMyReservationNotice("");
+    try {
+      const response = await fetch(`${API}/reservations/${reservation.id}/cancel`, {
+        method: "PATCH",
+        credentials: "include",
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Не вдалося скасувати бронювання.");
+      setMyReservations((current) => current.map((item) => item.id === reservation.id
+        ? { ...item, status: "CANCELLED" }
+        : item));
+      if (editingReservationId === reservation.id) setEditingReservationId(null);
+      setMyReservationNotice("Бронювання скасовано.");
+    } catch (error) {
+      setMyReservationsError(error instanceof Error ? error.message : "Не вдалося скасувати бронювання.");
+    } finally {
+      setMyReservationActionId(null);
+    }
+  }
+
   async function findDiningTable() {
     if (!bookingStart) {
       setBookingError("Оберіть дату й час.");
@@ -1144,7 +1494,10 @@ function App() {
         endsAt: endsAt.toISOString(),
         guests: String(bookingGuests),
       });
-      const response = await fetch(`${API}/reservations/availability?${query}`);
+      if (editingReservationId) query.set("reservationId", editingReservationId);
+      const response = await fetch(`${API}/reservations/availability?${query}`, {
+        credentials: editingReservationId ? "include" : "same-origin",
+      });
       const data = await response.json();
       if (!response.ok)
         throw new Error(data.message || "Не вдалося перевірити столи.");
@@ -1167,8 +1520,10 @@ function App() {
     setBookingLoading(true);
     setBookingError("");
     try {
-      const response = await fetch(`${API}/reservations`, {
-        method: "POST",
+      const response = await fetch(editingReservationId
+        ? `${API}/reservations/${editingReservationId}`
+        : `${API}/reservations`, {
+        method: editingReservationId ? "PATCH" : "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1187,7 +1542,10 @@ function App() {
         startsAt: data.startsAt,
         status: data.status,
       });
+      setMyReservationNotice(editingReservationId ? "Зміни бронювання збережено." : "Бронювання додано до ваших записів.");
+      setEditingReservationId(null);
       setSelectedTable("");
+      await refreshMyReservations();
     } catch (err) {
       setBookingError(
         err instanceof Error ? err.message : "Сервер наразі недоступний.",
@@ -1242,7 +1600,9 @@ function App() {
                 <i>вечір</i>
               </span>
             </a>
-            <nav className={mobileMenu ? "nav open" : "nav"}>
+            <nav
+              className={mobileMenu ? "nav open" : "nav"}
+            >
               <a href="#about" onClick={() => setMobileMenu(false)}>
                 Про вечір
               </a>
@@ -1263,6 +1623,7 @@ function App() {
               className="icon-button mobile-toggle"
               onClick={() => setMobileMenu(!mobileMenu)}
               aria-label="Відкрити меню"
+              aria-expanded={mobileMenu}
             >
               {mobileMenu ? <X size={21} /> : <MenuIcon size={21} />}
             </button>
@@ -1305,7 +1666,7 @@ function App() {
                   <MapPin size={15} />
                   <span>Гостьовий центр</span>
                   <span className="meta-sep">·</span>
-                  <span>Київська область</span>
+                  <span>Бетель</span>
                 </div>
               </div>
               <div className="hero-art">
@@ -1488,7 +1849,14 @@ function App() {
             </button>
             <button
               className={tab === "gallery" ? "side-link active" : "side-link"}
-              onClick={() => setTab("gallery")}
+              onClick={() => {
+                setGalleryError("");
+                if (tab === "gallery") {
+                  setGalleryLoading(true);
+                  setGalleryRetry((value) => value + 1);
+                } else if (galleryPhotos.length === 0) setGalleryLoading(true);
+                setTab("gallery");
+              }}
             >
               <Image size={17} /> Спільні миті
             </button>
@@ -1565,7 +1933,14 @@ function App() {
               </button>
               <button
                 className={tab === "gallery" ? "active" : ""}
-                onClick={() => setTab("gallery")}
+                onClick={() => {
+                  setGalleryError("");
+                  if (tab === "gallery") {
+                    setGalleryLoading(true);
+                    setGalleryRetry((value) => value + 1);
+                  } else if (galleryPhotos.length === 0) setGalleryLoading(true);
+                  setTab("gallery");
+                }}
               >
                 <Image size={15} />
                 Галерея
@@ -1599,7 +1974,7 @@ function App() {
                 Замовлення
               </button>
             </nav>
-            <div className="guest-content">
+            <div className="guest-content" key={tab}>
               {tab === "mission" && (
                 <>
                   <div className="welcome-line">
@@ -1797,8 +2172,30 @@ function App() {
                     Світлини з вечора та маленькі підказки до людей, які зробили
                     їх особливими.
                   </p>
-                  <div className="gallery-grid">
-                    {galleryPhotos.map((photo, i) => (
+                  {galleryError && (
+                    <div className="load-error" role="alert">
+                      <span>{galleryError}</span>
+                      <button onClick={() => {
+                        setGalleryError("");
+                        setGalleryLoading(true);
+                        setGalleryRetry((value) => value + 1);
+                      }}>Спробувати ще раз</button>
+                    </div>
+                  )}
+                  <div className="gallery-grid" aria-busy={galleryLoading}>
+                    {galleryLoading
+                      ? Array.from({ length: 6 }, (_, index) => (
+                          <article
+                            className="gallery-skeleton"
+                            key={`gallery-skeleton-${index}`}
+                            aria-hidden="true"
+                          >
+                            <div className="skeleton-photo" />
+                            <div className="skeleton-line skeleton-meta" />
+                            <div className="skeleton-line skeleton-title" />
+                          </article>
+                        ))
+                      : galleryPhotos.map((photo, i) => (
                       <article className="gallery-card" key={photo.id}>
                         <button
                           type="button"
@@ -1832,7 +2229,7 @@ function App() {
                       </article>
                     ))}
                   </div>
-                  {galleryPhotos.length === 0 && (
+                  {!galleryLoading && !galleryError && galleryPhotos.length === 0 && (
                     <div className="gallery-note">
                       <Image size={16} /> Схвалені фото з’являться тут після
                       перевірки організатором.
@@ -1864,6 +2261,19 @@ function App() {
                     передати за QR-кодом на столі, а в музейній зоні прийде
                     офіціант.
                   </p>
+                  {catalogLoading && catalog === null && (
+                    <p className="load-status" role="status">Завантажуємо меню…</p>
+                  )}
+                  {catalogError && (
+                    <div className="load-error" role="alert">
+                      <span>{catalogError}</span>
+                      <button onClick={() => {
+                        setCatalogError("");
+                        setCatalogLoading(true);
+                        setCatalogRetry((value) => value + 1);
+                      }}>Спробувати ще раз</button>
+                    </div>
+                  )}
                   <div className="menu-page">
                     {displayMenu.map((group) => (
                       <section className="menu-group" key={group.category}>
@@ -1873,13 +2283,14 @@ function App() {
                             <div>
                               <strong>{item.name}</strong>
                               <span>{item.description}</span>
+                              <small className="menu-allergen-info">{allergenInfo(item.allergens)}</small>
                             </div>
                           </div>
                         ))}
                       </section>
                     ))}
-                    {displayMenu.length === 0 && (
-                      <p>Меню оновлюється. Зверніться до офіціанта.</p>
+                    {displayMenu.length === 0 && !catalogLoading && !catalogError && (
+                      <p>Меню ще не опубліковано. Зверніться до офіціанта.</p>
                     )}
                   </div>
                   <div className="menu-callout">
@@ -1989,6 +2400,80 @@ function App() {
                     Обери зручний час і кількість гостей — покажемо доступні
                     столи.
                   </p>
+                  <section className="my-reservations">
+                    <div className="staff-section-head">
+                      <h2>Мої бронювання</h2>
+                      {myReservations.length > 0 && (
+                        <span>{myReservations.length} записів</span>
+                      )}
+                    </div>
+                    {myReservationsError && (
+                      <p className="form-error booking-error">{myReservationsError}</p>
+                    )}
+                    {myReservationNotice && (
+                      <div className="my-reservation-notice"><Check size={15} /> {myReservationNotice}</div>
+                    )}
+                    {myReservationsLoading && myReservations.length === 0 ? (
+                      <div className="my-reservations-empty">Завантажуємо ваші бронювання…</div>
+                    ) : myReservations.length === 0 ? (
+                      <div className="my-reservations-empty">Поки немає бронювань.</div>
+                    ) : (
+                      <div className="my-reservation-list">
+                        {myReservations.map((reservation) => {
+                          const active = reservation.status !== "CANCELLED";
+                          const canManage = active && new Date(reservation.startsAt) > new Date();
+                          return (
+                            <article className="my-reservation-card" key={reservation.id}>
+                              <div className="my-reservation-main">
+                                <strong>{reservation.table.label}</strong>
+                                <span>
+                                  {new Date(reservation.startsAt).toLocaleString("uk-UA", {
+                                    weekday: "short",
+                                    day: "numeric",
+                                    month: "short",
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })} · {reservation.guests} {reservation.guests === 1 ? "гість" : "гостей"}
+                                </span>
+                                {reservation.note && <small>{reservation.note}</small>}
+                              </div>
+                              <span className={`my-reservation-status ${reservation.status.toLowerCase()}`}>
+                                {reservation.status === "CONFIRMED" ? "Підтверджено" : reservation.status === "CANCELLED" ? "Скасовано" : "Очікує підтвердження"}
+                              </span>
+                              {canManage && (
+                                <div className="my-reservation-actions">
+                                  <button onClick={() => editMyReservation(reservation)}>
+                                    Змінити
+                                  </button>
+                                  <button
+                                    disabled={myReservationActionId === reservation.id}
+                                    onClick={() => void cancelMyReservation(reservation)}
+                                  >
+                                    Скасувати
+                                  </button>
+                                </div>
+                              )}
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                  {editingReservationId && (
+                    <div className="reservation-editing-banner">
+                      <span>Редагуєш бронювання. Після вибору столу збережи зміни.</span>
+                      <button
+                        onClick={() => {
+                          setEditingReservationId(null);
+                          setAvailableTables([]);
+                          setSelectedTable("");
+                          setBookingError("");
+                        }}
+                      >
+                        Вийти з редагування
+                      </button>
+                    </div>
+                  )}
                   {reservationDone ? (
                     <div className="booking-success">
                       <Check size={22} />
@@ -2032,6 +2517,9 @@ function App() {
                               setBookingDuration(Number(e.target.value))
                             }
                           >
+                            {![60, 90, 120, 180].includes(bookingDuration) && (
+                              <option value={bookingDuration}>{bookingDuration} хвилин</option>
+                            )}
                             <option value={60}>1 година</option>
                             <option value={90}>1,5 години</option>
                             <option value={120}>2 години</option>
@@ -2069,7 +2557,7 @@ function App() {
                         >
                           {bookingLoading
                             ? "Перевіряємо…"
-                            : "Показати вільні столи"}{" "}
+                            : editingReservationId ? "Перевірити доступність" : "Показати вільні столи"}{" "}
                           <ArrowRight size={16} />
                         </button>
                       </div>
@@ -2106,8 +2594,8 @@ function App() {
                             onClick={bookDiningTable}
                           >
                             {bookingLoading
-                              ? "Бронюємо…"
-                              : "Підтвердити бронювання"}{" "}
+                              ? "Зберігаємо…"
+                              : editingReservationId ? "Зберегти зміни" : "Підтвердити бронювання"}{" "}
                             <Check size={16} />
                           </button>
                         </div>
@@ -2325,6 +2813,19 @@ function App() {
               Перегляд меню доступний усім. Замовлення приймаємо на місці —
               через QR-код або офіціанта.
             </p>
+            {catalogLoading && catalog === null && (
+              <p className="load-status" role="status">Завантажуємо меню…</p>
+            )}
+            {catalogError && (
+              <div className="load-error" role="alert">
+                <span>{catalogError}</span>
+                <button onClick={() => {
+                  setCatalogError("");
+                  setCatalogLoading(true);
+                  setCatalogRetry((value) => value + 1);
+                }}>Спробувати ще раз</button>
+              </div>
+            )}
             <div className="public-menu-list">
               {displayMenu.map((group) => (
                 <div key={group.category}>
@@ -2334,12 +2835,13 @@ function App() {
                       <span>
                         <strong>{item.name}</strong>
                         <small>{item.description}</small>
+                        <small className="menu-allergen-info">{allergenInfo(item.allergens)}</small>
                       </span>
                     </div>
                   ))}
                 </div>
               ))}
-              {displayMenu.length === 0 && <p>Меню поки не опубліковано.</p>}
+              {displayMenu.length === 0 && !catalogLoading && !catalogError && <p>Меню поки не опубліковано.</p>}
             </div>
           </section>
         </div>

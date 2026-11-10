@@ -24,11 +24,11 @@ async function main() {
   }
   const menu = source.getRepository(MenuItem);
   const menuRows = [
-    { id: 'demo-menu-varenyky', name: 'Вареники з картоплею', description: 'Зі шкварками та сметаною', category: 'З кухні з любов’ю', priceCents: 16500, sortOrder: 1 },
-    { id: 'demo-menu-borshch', name: 'Борщ український', description: 'З пампушкою та часниковим маслом', category: 'З кухні з любов’ю', priceCents: 18500, sortOrder: 2 },
-    { id: 'demo-menu-cutlet', name: 'Котлета по-домашньому', description: 'З картопляним пюре', category: 'З кухні з любов’ю', priceCents: 21000, sortOrder: 3 },
-    { id: 'demo-menu-honeycake', name: 'Медівник', description: 'Заварний крем, трішки дитинства', category: 'До кави', priceCents: 12500, sortOrder: 4 },
-    { id: 'demo-menu-cheesecake', name: 'Сирник родинний', description: 'З вишневим соусом', category: 'До кави', priceCents: 14500, sortOrder: 5 },
+    { id: 'demo-menu-varenyky', name: 'Вареники з картоплею', description: 'Зі шкварками та сметаною', category: 'З кухні з любов’ю', priceCents: 16500, sortOrder: 1, allergens: ['глютен', 'молоко'] },
+    { id: 'demo-menu-borshch', name: 'Борщ український', description: 'З пампушкою та часниковим маслом', category: 'З кухні з любов’ю', priceCents: 18500, sortOrder: 2, allergens: ['глютен', 'молоко'] },
+    { id: 'demo-menu-cutlet', name: 'Котлета по-домашньому', description: 'З картопляним пюре', category: 'З кухні з любов’ю', priceCents: 21000, sortOrder: 3, allergens: ['глютен', 'яйця', 'молоко'] },
+    { id: 'demo-menu-honeycake', name: 'Медівник', description: 'Заварний крем, трішки дитинства', category: 'До кави', priceCents: 12500, sortOrder: 4, allergens: ['глютен', 'яйця', 'молоко', 'мед'] },
+    { id: 'demo-menu-cheesecake', name: 'Сирник родинний', description: 'З вишневим соусом', category: 'До кави', priceCents: 14500, sortOrder: 5, allergens: ['глютен', 'яйця', 'молоко'] },
   ];
   for (const row of menuRows) await menu.save(menu.create({ ...(await menu.findOneBy({ id: row.id })), ...row }));
   const cafe = source.getRepository(CafeTable); let cafeTable = await cafe.findOneBy({ qrToken: 'DEMO-QR-HALL-01' });

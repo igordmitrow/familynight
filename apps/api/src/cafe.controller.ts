@@ -28,7 +28,7 @@ async function buildOrder(db: DatabaseService, data: Partial<Order>, requested: 
 @Controller('menu')
 export class PublicMenuController {
   constructor(private readonly db: DatabaseService) {}
-  @Get() list() { return this.db.repo(MenuItem).find({ where: { available: true }, order: { sortOrder: 'ASC', name: 'ASC' }, select: { id: true, name: true, description: true, category: true } }); }
+  @Get() list() { return this.db.repo(MenuItem).find({ where: { available: true }, order: { sortOrder: 'ASC', name: 'ASC' }, select: { id: true, name: true, description: true, category: true, allergens: true } }); }
 }
 
 @Controller('orders')
