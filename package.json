@@ -1,0 +1,13 @@
+{
+  "name": "family-night",
+  "private": true,
+  "engines": { "node": "^22.12.0 || ^24.0.0" },
+  "workspaces": ["apps/web", "apps/api"],
+  "scripts": {
+    "dev": "npm run dev --workspace @family-night/web",
+    "dev:api": "npm run start:dev --workspace @family-night/api",
+    "db:seed": "npm run db:seed --workspace @family-night/api",
+    "db:sync": "npm run db:sync --workspace @family-night/api",
+    "build": "npm run build --workspace @family-night/web && npm run build --workspace @family-night/api"
+  }
+}

@@ -1,0 +1,15 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: family
+      POSTGRES_PASSWORD: family
+      POSTGRES_DB: family_night
+    ports:
+      - "5432:5432"
+    volumes:
+      - family_night_pg:/var/lib/postgresql/data
+
+volumes:
+  family_night_pg:
