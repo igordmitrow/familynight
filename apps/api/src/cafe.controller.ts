@@ -5,6 +5,7 @@ import { Request } from 'express';
 import { GuestAuthService } from './guest-auth.service.js';
 import { DatabaseService } from './database.service.js';
 import { CafeTable, MenuItem, Order, OrderItem, OrderSource, OrderStatus } from './entities.js';
+import { PushService } from './push.controller.js';
 
 type RequestedItem = { menuItemId: string; quantity: number };
 function validateOrder(items: RequestedItem[]) {
@@ -55,7 +56,7 @@ export class QROrdersController {
 
 @Controller('organizer')
 export class CafeOperationsController {
-  constructor(private readonly auth: GuestAuthService, private readonly db: DatabaseService) {}
+  constructor(private readonly auth: GuestAuthService, private readonly db: DatabaseService, private readonly push: PushService) {}
   @Get('orders') async orders(@Headers('x-organizer-key') key?: string) {
     if (!(await this.auth.authorizeOrganizer(key))) throw new UnauthorizedException();
     return this.db.repo(Order).find({ where: { status: Not(In([OrderStatus.SERVED, OrderStatus.CANCELLED])) }, order: { createdAt: 'ASC' }, relations: { items: true } });
@@ -87,7 +88,14 @@ export class CafeOperationsController {
     if (!(await this.auth.authorizeOrganizer(key))) throw new UnauthorizedException();
     if (!body?.status || !Object.values(OrderStatus).includes(body.status)) throw new BadRequestException('Невідомий статус замовлення.');
     const repo = this.db.repo(Order); const order = await repo.findOneBy({ id }); if (!order) throw new NotFoundException('Замовлення не знайдено.');
-    order.status = body.status; const saved = await repo.save(order); return { id, status: saved.status, updatedAt: saved.updatedAt };
+    const previousStatus = order.status;
+    order.status = body.status;
+    const saved = await repo.save(order);
+    if (previousStatus !== saved.status) {
+      const labels: Record<OrderStatus, string> = { NEW: 'нове', ACCEPTED: 'прийняте', PREPARING: 'готується', READY: 'готове', SERVED: 'видане', CANCELLED: 'скасоване' };
+      void this.push.notifyGuest(saved.guestId, 'Оновлення замовлення', `Ваше замовлення ${labels[saved.status]}.`, '/?tab=orders');
+    }
+    return { id, status: saved.status, updatedAt: saved.updatedAt };
   }
   @Post('cafe-tables') async createTable(@Body() body: { label?: string; zone?: string }, @Headers('x-organizer-key') key?: string) {
     if (!(await this.auth.authorizeOrganizer(key))) throw new UnauthorizedException();

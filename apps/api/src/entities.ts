@@ -41,6 +41,17 @@ export class GuestSession extends CuidEntity {
   @ManyToOne(() => Guest, (g) => g.sessions, { onDelete: 'CASCADE' }) @JoinColumn({ name: 'guestId' }) guest!: Guest;
 }
 
+@Entity({ name: 'PushSubscription' })
+@Index(['guestId'])
+export class PushSubscription extends CuidEntity {
+  @Column('text') guestId!: string;
+  @Column('text', { unique: true }) endpoint!: string;
+  @Column('text') p256dh!: string;
+  @Column('text') auth!: string;
+  @CreateDateColumn({ type: 'timestamp' }) createdAt!: Date;
+  @ManyToOne(() => Guest, { onDelete: 'CASCADE' }) @JoinColumn({ name: 'guestId' }) guest!: Guest;
+}
+
 @Entity({ name: 'StaffUser' })
 export class StaffUser extends CuidEntity {
   @Column('text') displayName!: string;
@@ -140,9 +151,11 @@ export class DiningTable extends CuidEntity {
 export class Reservation extends CuidEntity {
   @Column('text') guestId!: string;
   @Column('text') tableId!: string;
-  @Column('timestamp') startsAt!: Date;
-  @Column('timestamp') endsAt!: Date;
+  @Column('timestamp', { nullable: true }) startsAt!: Date | null;
+  @Column('timestamp', { nullable: true }) endsAt!: Date | null;
   @Column('integer') guests!: number;
+  @Column('text', { array: true, default: '{}' }) guestNames!: string[];
+  @Column('integer', { array: true, default: '{}' }) seatNumbers!: number[];
   @Column({ type: 'enum', enum: ReservationStatus, enumName: 'ReservationStatus', default: ReservationStatus.PENDING }) status!: ReservationStatus;
   @Column('text', { nullable: true }) note!: string | null;
   @ManyToOne(() => Guest, (g) => g.reservations) @JoinColumn({ name: 'guestId' }) guest!: Guest;
@@ -175,4 +188,4 @@ export class VenueMap {
   @Column('text', { nullable: true }) description!: string | null;
 }
 
-export const ENTITIES = [Guest, GuestSession, StaffUser, RiddleAssignment, PhotoSubmission, CafeTable, MenuItem, Order, OrderItem, DiningTable, Reservation, ScheduleItem, CafeHours, VenueMap];
+export const ENTITIES = [Guest, GuestSession, PushSubscription, StaffUser, RiddleAssignment, PhotoSubmission, CafeTable, MenuItem, Order, OrderItem, DiningTable, Reservation, ScheduleItem, CafeHours, VenueMap];

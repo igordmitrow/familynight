@@ -55,7 +55,22 @@ type ApiMenuItem = {
   category: string;
   allergens: string[] | null;
 };
-type DiningOption = { id: string; label: string; capacity: number };
+type DiningOption = {
+  id: string;
+  label: string;
+  capacity: number;
+  occupiedSeats: number;
+  freeSeats: number;
+  seats: { number: number; guestName: string | null; status: string | null; mine?: boolean }[];
+};
+const emptyDiningFloor: DiningOption[] = Array.from({ length: 14 }, (_, index) => ({
+  id: index === 0 ? "demo-dining-table-1" : `dining-floor-${String(index + 1).padStart(2, "0")}`,
+  label: `Стіл ${String(index + 1).padStart(2, "0")}`,
+  capacity: 10,
+  occupiedSeats: 0,
+  freeSeats: 10,
+  seats: Array.from({ length: 10 }, (_, seat) => ({ number: seat + 1, guestName: null, status: null, mine: false })),
+}));
 type ScheduleData = {
   items: {
     id: string;
@@ -95,25 +110,24 @@ type PendingPhoto = {
 };
 type StaffReservation = {
   id: string;
-  startsAt: string;
-  endsAt: string;
   guests: number;
+  guestNames: string[];
+  seatNumbers: number[];
   status: "PENDING" | "CONFIRMED";
   note: string | null;
   table: { id: string; label: string };
   guest: { displayName: string };
 };
-type GuestReservation = {
-  id: string;
-  startsAt: string;
-  endsAt: string;
-  guests: number;
-  status: "PENDING" | "CONFIRMED" | "CANCELLED";
-  note: string | null;
-  tableId: string;
-  table: { id: string; label: string; capacity: number };
+type DeferredInstallPrompt = Event & {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
 };
 const API = import.meta.env.VITE_API_URL ?? "http://localhost:3000/api";
+function vapidApplicationKey(value: string) {
+  const padding = "=".repeat((4 - value.length % 4) % 4);
+  const base64 = (value + padding).replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+}
 const TRAILER_URL = import.meta.env.VITE_TRAILER_URL ?? "";
 const allergenInfo = (allergens: string[] | null) => allergens?.length
   ? `Алергени: ${allergens.join(", ")}. Точний склад уточнюйте у персоналу.`
@@ -358,12 +372,21 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
       setStatusMessage("Не вдалося оновити фото.");
       return;
     }
+    const result = (await response.json()) as {
+      push?: { sent: number; failed: number; subscriptions: number };
+    };
     setPhotos((current) => current.filter((photo) => photo.id !== photoId));
-    setStatusMessage(
-      status === "APPROVED"
-        ? "Фото схвалено — воно з’явиться у галереї гостей."
-        : "Фото відхилено.",
-    );
+    const reviewMessage = status === "APPROVED"
+      ? "Фото схвалено — воно з’явиться у галереї гостей."
+      : "Фото відхилено.";
+    const pushMessage = result.push?.sent
+      ? " Push-сповіщення надіслано."
+      : result.push?.subscriptions === 0
+        ? " Push не надіслано: для профілю гостя немає активної підписки."
+        : result.push?.failed
+          ? " Push-сервіс не прийняв сповіщення; деталі є в журналі API."
+          : " Сповіщення не надсилалось повторно, бо статус фото не змінився.";
+    setStatusMessage(reviewMessage + pushMessage);
   }
   async function createWaiterOrder() {
     setSubmitting(true);
@@ -755,29 +778,9 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
                 <div className="reservation-list">
                   {reservations.map((reservation) => (
                     <article className="reservation-row" key={reservation.id}>
-                      <div className="reservation-when">
-                        <strong>
-                          {new Date(reservation.startsAt).toLocaleDateString("uk-UA", {
-                            weekday: "short",
-                            day: "numeric",
-                            month: "short",
-                            timeZone: "Europe/Kyiv",
-                          })}
-                        </strong>
-                        <span>
-                          {new Date(reservation.startsAt).toLocaleTimeString("uk-UA", {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                            timeZone: "Europe/Kyiv",
-                          })}–{new Date(reservation.endsAt).toLocaleTimeString("uk-UA", {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                            timeZone: "Europe/Kyiv",
-                          })}
-                        </span>
-                      </div>
                       <div className="reservation-guest">
                         <strong>{reservation.guest.displayName}</strong>
+                        {reservation.guestNames?.length > 0 && <span>{reservation.guestNames.join(", ")}</span>}
                         {reservation.note && <span>{reservation.note}</span>}
                       </div>
                       <div className="reservation-table-info">
@@ -1083,6 +1086,14 @@ function App() {
           : null;
   const [guest, setGuest] = useState(false);
   const [profile, setProfile] = useState<GuestProfile | null>(null);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushMessage, setPushMessage] = useState("");
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<DeferredInstallPrompt | null>(null);
+  const [iosInstallHelp, setIosInstallHelp] = useState(false);
+  const [iosDevice, setIosDevice] = useState(false);
+  const [installDismissed, setInstallDismissed] = useState(false);
+  const [appInstalled, setAppInstalled] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [trailerOpen, setTrailerOpen] = useState(false);
@@ -1114,25 +1125,22 @@ function App() {
   const [catalogError, setCatalogError] = useState("");
   const [catalogRetry, setCatalogRetry] = useState(0);
   const [scheduleData, setScheduleData] = useState<ScheduleData | null>(null);
-  const [bookingStart, setBookingStart] = useState("");
-  const [bookingDuration, setBookingDuration] = useState(90);
-  const [bookingGuests, setBookingGuests] = useState(2);
+  const [guestDirectory, setGuestDirectory] = useState<string[]>([]);
+  const [activeGuestInput, setActiveGuestInput] = useState<number | null>(null);
+  const [bookingNames, setBookingNames] = useState<string[]>([""]);
   const [bookingNote, setBookingNote] = useState("");
-  const [availableTables, setAvailableTables] = useState<DiningOption[]>([]);
+  const [availableTables, setAvailableTables] = useState<DiningOption[]>(emptyDiningFloor);
+  const [mapLoading, setMapLoading] = useState(true);
   const [selectedTable, setSelectedTable] = useState("");
+  const [selectedMapTable, setSelectedMapTable] = useState<string | null>(null);
+  const [seatAssignments, setSeatAssignments] = useState<Record<number, number>>({});
+  const [selectedGuestIndex, setSelectedGuestIndex] = useState(0);
   const [bookingError, setBookingError] = useState("");
   const [bookingLoading, setBookingLoading] = useState(false);
   const [reservationDone, setReservationDone] = useState<{
     table: string;
-    startsAt: string;
     status: string;
   } | null>(null);
-  const [myReservations, setMyReservations] = useState<GuestReservation[]>([]);
-  const [myReservationsLoading, setMyReservationsLoading] = useState(false);
-  const [myReservationsError, setMyReservationsError] = useState("");
-  const [myReservationNotice, setMyReservationNotice] = useState("");
-  const [myReservationActionId, setMyReservationActionId] = useState<string | null>(null);
-  const [editingReservationId, setEditingReservationId] = useState<string | null>(null);
   const [mobileMenu, setMobileMenu] = useState(false);
 
   const displayMenu =
@@ -1184,6 +1192,7 @@ function App() {
         if (response.ok) {
           const data = (await response.json()) as GuestProfile;
           setProfile(data);
+          setBookingNames((current) => current.length === 1 && !current[0] ? [data.displayName] : current);
           setGuest(true);
         }
       })
@@ -1343,44 +1352,28 @@ function App() {
     };
   }, [guest, tab]);
 
-  async function fetchMyReservations() {
-    const response = await fetch(`${API}/reservations/mine`, { credentials: "include" });
-    if (!response.ok) throw new Error("Не вдалося завантажити ваші бронювання.");
-    return await response.json() as GuestReservation[];
-  }
-
-  async function refreshMyReservations() {
-    try {
-      setMyReservations(await fetchMyReservations());
-      setMyReservationsError("");
-    } catch (error) {
-      setMyReservationsError(error instanceof Error ? error.message : "Сервер наразі недоступний.");
-    }
-  }
-
   useEffect(() => {
     if (!guest || tab !== "reservation") return;
     let active = true;
-    const load = async () => {
-      try {
-        const data = await fetchMyReservations();
-        if (active) {
-          setMyReservations(data);
-          setMyReservationsError("");
-        }
-      } catch (error) {
-        if (active) setMyReservationsError(error instanceof Error ? error.message : "Сервер наразі недоступний.");
-      } finally {
-        if (active) setMyReservationsLoading(false);
-      }
-    };
-    setMyReservationsLoading(true);
-    void load();
-    const timer = window.setInterval(load, 15000);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
+    void fetch(`${API}/reservations/guests`, { credentials: "include" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Не вдалося завантажити список гостей.");
+        return await response.json() as string[];
+      })
+      .then((names) => {
+        if (!active) return;
+        setGuestDirectory(names);
+        setBookingNames((current) => current.length === 1 && !current[0] && profile?.displayName
+          ? [profile.displayName]
+          : current);
+      })
+      .catch(() => { if (active) setGuestDirectory([]); });
+    return () => { active = false; };
+  }, [guest, tab, profile?.displayName]);
+
+  useEffect(() => {
+    if (!guest || tab !== "reservation") return;
+    void loadDiningMap();
   }, [guest, tab]);
 
   async function enter() {
@@ -1404,6 +1397,7 @@ function App() {
             "Не вдалося увійти. Перевірте код або зверніться до організатора.",
         );
       setProfile(data as GuestProfile);
+      setBookingNames([data.displayName]);
       setGuest(true);
       setLoginOpen(false);
       setTab(
@@ -1428,6 +1422,102 @@ function App() {
     setFileName("");
     setMobileMenu(false);
     window.scrollTo(0, 0);
+  }
+
+  useEffect(() => {
+    const userAgent = window.navigator.userAgent;
+    const isIOS = /iPad|iPhone|iPod/.test(userAgent) ||
+      (window.navigator.platform === "MacIntel" && window.navigator.maxTouchPoints > 1);
+    const standalone = window.matchMedia("(display-mode: standalone)").matches ||
+      ("standalone" in window.navigator && Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone));
+    setIosDevice(isIOS);
+    setAppInstalled(standalone);
+
+    const onBeforeInstallPrompt = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as DeferredInstallPrompt);
+    };
+    const onInstalled = () => {
+      setAppInstalled(true);
+      setInstallPrompt(null);
+      setInstallDismissed(true);
+    };
+    window.addEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+    window.addEventListener("appinstalled", onInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+      window.removeEventListener("appinstalled", onInstalled);
+    };
+  }, []);
+
+  async function installApp() {
+    if (!installPrompt) {
+      if (iosDevice) setIosInstallHelp((current) => !current);
+      return;
+    }
+    await installPrompt.prompt();
+    await installPrompt.userChoice;
+    setInstallPrompt(null);
+  }
+
+  useEffect(() => {
+    if (!guest || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+      setPushEnabled(false);
+      return;
+    }
+    let active = true;
+    void navigator.serviceWorker.ready
+      .then((registration) => registration.pushManager.getSubscription())
+      .then((subscription) => { if (active) setPushEnabled(Boolean(subscription)); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [guest]);
+
+  async function togglePushNotifications() {
+    if (!profile || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+      setPushMessage('Push-сповіщення не підтримуються цим браузером.');
+      return;
+    }
+    const permissionRequest = pushEnabled && Notification.permission !== 'default'
+      ? Promise.resolve(Notification.permission)
+      : Notification.requestPermission();
+    setPushBusy(true);
+    setPushMessage('');
+    try {
+      const registration = await navigator.serviceWorker.ready;
+      let subscription = await registration.pushManager.getSubscription();
+      if (subscription && pushEnabled) {
+        const deleteResponse = await fetch(`${API}/push/subscriptions`, {
+          method: 'DELETE', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint: subscription.endpoint }),
+        });
+        if (!deleteResponse.ok) throw new Error('Не вдалося вимкнути сповіщення на сервері.');
+        await subscription.unsubscribe();
+        setPushEnabled(false);
+        setPushMessage('Push-сповіщення вимкнено.');
+        return;
+      }
+      const permission = await permissionRequest;
+      if (permission !== 'granted') throw new Error('Дозвольте сповіщення у запиті браузера.');
+      if (!subscription) {
+        const keyResponse = await fetch(`${API}/push/public-key`, { credentials: 'include' });
+        const keyData = await keyResponse.json() as { publicKey?: string; message?: string };
+        if (!keyResponse.ok || !keyData.publicKey) throw new Error(keyData.message || 'На сервері не налаштовано VAPID-ключ.');
+        subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidApplicationKey(keyData.publicKey) });
+      }
+      const saveResponse = await fetch(`${API}/push/subscriptions`, {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(subscription),
+      });
+      if (!saveResponse.ok) {
+        const data = await saveResponse.json().catch(() => ({})) as { message?: string };
+        throw new Error(data.message || 'Не вдалося зберегти push-підписку.');
+      }
+      setPushEnabled(true);
+      setPushMessage('Сповіщення про замовлення, фото й бронювання увімкнено.');
+    } catch (error) {
+      setPushMessage(error instanceof Error ? error.message : 'Не вдалося налаштувати сповіщення.');
+    } finally {
+      setPushBusy(false);
+    }
   }
 
   async function submitPhoto() {
@@ -1461,100 +1551,75 @@ function App() {
     }
   }
 
-  function editMyReservation(reservation: GuestReservation) {
-    const startsAt = new Date(reservation.startsAt);
-    const endsAt = new Date(reservation.endsAt);
-    const localStart = new Date(startsAt.getTime() - startsAt.getTimezoneOffset() * 60_000);
-    setEditingReservationId(reservation.id);
-    setReservationDone(null);
-    setBookingStart(localStart.toISOString().slice(0, 16));
-    setBookingDuration(Math.round((endsAt.getTime() - startsAt.getTime()) / 60_000));
-    setBookingGuests(reservation.guests);
-    setBookingNote(reservation.note ?? "");
-    setAvailableTables([]);
-    setSelectedTable("");
+  async function loadDiningMap() {
+    setMapLoading(true);
     setBookingError("");
-    setMyReservationNotice("");
-  }
-
-  async function cancelMyReservation(reservation: GuestReservation) {
-    if (!window.confirm(`Скасувати бронювання столу «${reservation.table.label}»?`)) return;
-    setMyReservationActionId(reservation.id);
-    setMyReservationsError("");
-    setMyReservationNotice("");
     try {
-      const response = await fetch(`${API}/reservations/${reservation.id}/cancel`, {
-        method: "PATCH",
+      const response = await fetch(`${API}/reservations/availability`, {
         credentials: "include",
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Не вдалося скасувати бронювання.");
-      setMyReservations((current) => current.map((item) => item.id === reservation.id
-        ? { ...item, status: "CANCELLED" }
-        : item));
-      if (editingReservationId === reservation.id) setEditingReservationId(null);
-      setMyReservationNotice("Бронювання скасовано.");
-    } catch (error) {
-      setMyReservationsError(error instanceof Error ? error.message : "Не вдалося скасувати бронювання.");
-    } finally {
-      setMyReservationActionId(null);
-    }
-  }
-
-  async function findDiningTable() {
-    if (!bookingStart) {
-      setBookingError("Оберіть дату й час.");
-      return;
-    }
-    const startsAt = new Date(bookingStart);
-    const endsAt = new Date(startsAt.getTime() + bookingDuration * 60_000);
-    setBookingError("");
-    setBookingLoading(true);
-    setSelectedTable("");
-    setReservationDone(null);
-    try {
-      const query = new URLSearchParams({
-        startsAt: startsAt.toISOString(),
-        endsAt: endsAt.toISOString(),
-        guests: String(bookingGuests),
-      });
-      if (editingReservationId) query.set("reservationId", editingReservationId);
-      const response = await fetch(`${API}/reservations/availability?${query}`, {
-        credentials: editingReservationId ? "include" : "same-origin",
       });
       const data = await response.json();
       if (!response.ok)
         throw new Error(data.message || "Не вдалося перевірити столи.");
       setAvailableTables(data as DiningOption[]);
-      if (!data.length)
-        setBookingError("На цей час немає вільного столу. Спробуй інший час.");
+      if (!data.length) setBookingError("Схема столів недоступна. Перевірте, чи застосована міграція БД.");
     } catch (err) {
-      setBookingError(
-        err instanceof Error ? err.message : "Сервер наразі недоступний.",
-      );
+      setBookingError(err instanceof Error ? err.message : "Не вдалося завантажити схему столів.");
     } finally {
-      setBookingLoading(false);
+      setMapLoading(false);
     }
   }
 
+  function assignSeat(seatNumber: number) {
+    const table = availableTables.find((item) => item.id === selectedMapTable);
+    if (!table || (table.seats[seatNumber - 1]?.guestName && !table.seats[seatNumber - 1]?.mine)) return;
+    const next = { ...seatAssignments };
+    const currentSeat = Number(Object.entries(next).find(([, guestIndex]) => guestIndex === selectedGuestIndex)?.[0]);
+    if (currentSeat === seatNumber) {
+      delete next[seatNumber];
+      setSeatAssignments(next);
+      return;
+    }
+    if (currentSeat) delete next[currentSeat];
+    delete next[seatNumber];
+    next[seatNumber] = selectedGuestIndex;
+    setSeatAssignments(next);
+    const seated = new Set(Object.values(next));
+    const nextGuest = bookingNames.findIndex((_, index) => !seated.has(index));
+    if (nextGuest >= 0) setSelectedGuestIndex(nextGuest);
+  }
+
+  function removeBookingGuest(guestIndex: number) {
+    setBookingNames((current) => current.filter((_, index) => index !== guestIndex));
+    setSeatAssignments((current) => Object.fromEntries(Object.entries(current)
+      .filter(([, assigned]) => assigned !== guestIndex)
+      .map(([seat, assigned]) => [seat, assigned > guestIndex ? assigned - 1 : assigned])));
+    setSelectedGuestIndex((current) => Math.max(0, current > guestIndex ? current - 1 : current));
+  }
+
   async function bookDiningTable() {
-    if (!selectedTable || !profile || !bookingStart) return;
-    const startsAt = new Date(bookingStart);
-    const endsAt = new Date(startsAt.getTime() + bookingDuration * 60_000);
+    if (!selectedTable || !profile) return;
+    if (bookingNames.length < 1 || bookingNames.length > 10 || bookingNames.some((name) => !guestDirectory.includes(name.trim())) || new Set(bookingNames.map((name) => name.trim())).size !== bookingNames.length) {
+      setBookingError("Оберіть для кожного місця окремого гостя зі списку.");
+      return;
+    }
+    const seatNumbers = bookingNames.map((_, index) => Number(Object.entries(seatAssignments).find(([, assignedGuest]) => assignedGuest === index)?.[0]));
+    if (seatNumbers.some((seat) => !Number.isInteger(seat))) {
+      setBookingError("Оберіть окреме місце для кожної людини за столом.");
+      return;
+    }
     setBookingLoading(true);
     setBookingError("");
     try {
-      const response = await fetch(editingReservationId
-        ? `${API}/reservations/${editingReservationId}`
-        : `${API}/reservations`, {
-        method: editingReservationId ? "PATCH" : "POST",
+      const response = await fetch(`${API}/reservations`, {
+        method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           tableId: selectedTable,
-          startsAt: startsAt.toISOString(),
-          endsAt: endsAt.toISOString(),
-          guests: bookingGuests,
+          guests: bookingNames.length,
+          guestNames: bookingNames.map((name) => name.trim()),
+          seatNumbers,
           note: bookingNote,
         }),
       });
@@ -1563,13 +1628,14 @@ function App() {
         throw new Error(data.message || "Не вдалося створити бронювання.");
       setReservationDone({
         table: data.table.label,
-        startsAt: data.startsAt,
         status: data.status,
       });
-      setMyReservationNotice(editingReservationId ? "Зміни бронювання збережено." : "Бронювання додано до ваших записів.");
-      setEditingReservationId(null);
       setSelectedTable("");
-      await refreshMyReservations();
+      setSelectedMapTable(null);
+      setSeatAssignments({});
+      setBookingNames([profile.displayName]);
+      setBookingNote("");
+      void loadDiningMap();
     } catch (err) {
       setBookingError(
         err instanceof Error ? err.message : "Сервер наразі недоступний.",
@@ -1933,6 +1999,12 @@ function App() {
                 сімейний вечір
               </div>
               <span className="guest-date">СУБОТА · ДЕНЬ ЗУСТРІЧІ</span>
+              <div className="push-controls">
+                <button className={pushEnabled ? "push-toggle enabled" : "push-toggle"} onClick={() => void togglePushNotifications()} disabled={pushBusy}>
+                  {pushBusy ? 'Налаштування…' : pushEnabled ? 'Сповіщення увімкнено' : 'Увімкнути сповіщення'}
+                </button>
+                {pushMessage && <small role="status">{pushMessage}</small>}
+              </div>
               <button
                 className="avatar"
                 title={profile?.displayName ?? "Гість"}
@@ -2420,151 +2492,63 @@ function App() {
                       <Users size={14} /> СТІЛ ДЛЯ РОДИНИ
                     </span>
                   </div>
-                  <p className="page-intro">
-                    Обери зручний час і кількість гостей — покажемо доступні
-                    столи.
-                  </p>
-                  <section className="my-reservations">
-                    <div className="staff-section-head">
-                      <h2>Мої бронювання</h2>
-                      {myReservations.length > 0 && (
-                        <span>{myReservations.length} записів</span>
-                      )}
-                    </div>
-                    {myReservationsError && (
-                      <p className="form-error booking-error">{myReservationsError}</p>
-                    )}
-                    {myReservationNotice && (
-                      <div className="my-reservation-notice"><Check size={15} /> {myReservationNotice}</div>
-                    )}
-                    {myReservationsLoading && myReservations.length === 0 ? (
-                      <div className="my-reservations-empty">Завантажуємо ваші бронювання…</div>
-                    ) : myReservations.length === 0 ? (
-                      <div className="my-reservations-empty">Поки немає бронювань.</div>
-                    ) : (
-                      <div className="my-reservation-list">
-                        {myReservations.map((reservation) => {
-                          const active = reservation.status !== "CANCELLED";
-                          const canManage = active && new Date(reservation.startsAt) > new Date();
-                          return (
-                            <article className="my-reservation-card" key={reservation.id}>
-                              <div className="my-reservation-main">
-                                <strong>{reservation.table.label}</strong>
-                                <span>
-                                  {new Date(reservation.startsAt).toLocaleString("uk-UA", {
-                                    weekday: "short",
-                                    day: "numeric",
-                                    month: "short",
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                  })} · {reservation.guests} {reservation.guests === 1 ? "гість" : "гостей"}
-                                </span>
-                                {reservation.note && <small>{reservation.note}</small>}
-                              </div>
-                              <span className={`my-reservation-status ${reservation.status.toLowerCase()}`}>
-                                {reservation.status === "CONFIRMED" ? "Підтверджено" : reservation.status === "CANCELLED" ? "Скасовано" : "Очікує підтвердження"}
-                              </span>
-                              {canManage && (
-                                <div className="my-reservation-actions">
-                                  <button onClick={() => editMyReservation(reservation)}>
-                                    Змінити
-                                  </button>
-                                  <button
-                                    disabled={myReservationActionId === reservation.id}
-                                    onClick={() => void cancelMyReservation(reservation)}
-                                  >
-                                    Скасувати
-                                  </button>
-                                </div>
-                              )}
-                            </article>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </section>
-                  {editingReservationId && (
-                    <div className="reservation-editing-banner">
-                      <span>Редагуєш бронювання. Після вибору столу збережи зміни.</span>
-                      <button
-                        onClick={() => {
-                          setEditingReservationId(null);
-                          setAvailableTables([]);
-                          setSelectedTable("");
-                          setBookingError("");
-                        }}
-                      >
-                        Вийти з редагування
-                      </button>
-                    </div>
-                  )}
-                  {reservationDone ? (
+                  <p className="page-intro">Оберіть стіл і місця для себе та супутників на інтерактивній схемі.</p>
+                  {reservationDone && (
                     <div className="booking-success">
                       <Check size={22} />
                       <div>
-                        <strong>
-                          {reservationDone.status === "CONFIRMED"
-                            ? "Стіл заброньовано"
-                            : "Запит на бронювання надіслано"}
-                        </strong>
-                        <span>
-                          {reservationDone.table} ·{" "}
-                          {new Date(reservationDone.startsAt).toLocaleString(
-                            "uk-UA",
-                            { dateStyle: "medium", timeStyle: "short" },
-                          )}
-                        </span>
-                        {reservationDone.status !== "CONFIRMED" && (
-                          <small>Організатор підтвердить бронювання.</small>
-                        )}
+                        <strong>Стіл заброньовано</strong>
+                        <span>{reservationDone.table}</span>
                       </div>
-                      <button onClick={() => setReservationDone(null)}>
-                        Нове бронювання
+                      <button onClick={() => { setReservationDone(null); setSelectedTable(""); setSeatAssignments({}); }}>
+                        Закрити
                       </button>
                     </div>
-                  ) : (
-                    <>
+                  )}
                       <div className="booking-card">
-                        <label>
-                          Дата й час
-                          <input
-                            type="datetime-local"
-                            value={bookingStart}
-                            onChange={(e) => setBookingStart(e.target.value)}
-                          />
-                        </label>
-                        <label>
-                          Тривалість
-                          <select
-                            value={bookingDuration}
-                            onChange={(e) =>
-                              setBookingDuration(Number(e.target.value))
-                            }
-                          >
-                            {![60, 90, 120, 180].includes(bookingDuration) && (
-                              <option value={bookingDuration}>{bookingDuration} хвилин</option>
-                            )}
-                            <option value={60}>1 година</option>
-                            <option value={90}>1,5 години</option>
-                            <option value={120}>2 години</option>
-                            <option value={180}>3 години</option>
-                          </select>
-                        </label>
-                        <label>
-                          Кількість гостей
-                          <select
-                            value={bookingGuests}
-                            onChange={(e) =>
-                              setBookingGuests(Number(e.target.value))
-                            }
-                          >
-                            {Array.from({ length: 20 }, (_, i) => (
-                              <option key={i + 1} value={i + 1}>
-                                {i + 1} {i === 0 ? "гість" : "гостей"}
-                              </option>
+                        <div className="booking-guests-field">
+                          <div className="booking-guests-heading">
+                            <strong>Хто сидітиме за столом?</strong>
+                            <span>{bookingNames.length}/10 місць</span>
+                          </div>
+                          <div className="booking-name-list">
+                            {bookingNames.map((name, index) => (
+                              <label key={index}>
+                                {index === 0 ? "Ви або відповідальна особа" : `Супутник ${index}`}
+                                <span className="booking-name-input">
+                                  <input
+                                    value={name}
+                                    maxLength={100}
+                                    placeholder={index === 0 ? profile?.displayName ?? "Ваше ім’я" : "Ім’я та прізвище"}
+                                    autoComplete="off"
+                                    onBlur={() => window.setTimeout(() => setActiveGuestInput((current) => current === index ? null : current), 450)}
+                                    onFocus={() => setActiveGuestInput(index)}
+                                    onChange={(event) => setBookingNames((current) => current.map((item, itemIndex) => itemIndex === index ? event.target.value : item))}
+                                  />
+                                  {activeGuestInput === index && (
+                                    <div className="guest-search-options" role="listbox">
+                                      {guestDirectory.filter((guestName) => guestName.toLocaleLowerCase().includes(name.toLocaleLowerCase()) && !bookingNames.some((chosen, chosenIndex) => chosenIndex !== index && chosen === guestName)).slice(0, 8).map((guestName) => (
+                                        <button key={guestName} type="button" role="option" onClick={() => {
+                                          setBookingNames((current) => current.map((item, itemIndex) => itemIndex === index ? guestName : item));
+                                          setActiveGuestInput(null);
+                                        }}>{guestName}</button>
+                                      ))}
+                                      {guestDirectory.filter((guestName) => guestName.toLocaleLowerCase().includes(name.toLocaleLowerCase())).length === 0 && <small>Користувача не знайдено</small>}
+                                    </div>
+                                  )}
+                                  {bookingNames.length > 1 && (
+                                    <button type="button" aria-label={`Прибрати гостя ${index + 1}`} onClick={() => removeBookingGuest(index)}>
+                                      <X size={15} />
+                                    </button>
+                                  )}
+                                </span>
+                              </label>
                             ))}
-                          </select>
-                        </label>
+                          </div>
+                          <button className="booking-add-guest" type="button" disabled={bookingNames.length >= 10} onClick={() => { setBookingNames((current) => [...current, ""]); setSelectedGuestIndex(bookingNames.length); }}>
+                            + Додати супутника
+                          </button>
+                        </div>
                         <label className="booking-note">
                           Побажання до бронювання
                           <textarea
@@ -2574,16 +2558,6 @@ function App() {
                             placeholder="Наприклад, дитяче крісло"
                           />
                         </label>
-                        <button
-                          className="button button-dark"
-                          onClick={findDiningTable}
-                          disabled={bookingLoading}
-                        >
-                          {bookingLoading
-                            ? "Перевіряємо…"
-                            : editingReservationId ? "Перевірити доступність" : "Показати вільні столи"}{" "}
-                          <ArrowRight size={16} />
-                        </button>
                       </div>
                       {bookingError && (
                         <p className="form-error booking-error">
@@ -2591,41 +2565,72 @@ function App() {
                         </p>
                       )}
                       {availableTables.length > 0 && (
-                        <div className="available-table-list">
-                          <div className="section-kicker">ОБЕРИ СТІЛ</div>
-                          {availableTables.map((table) => (
-                            <button
-                              className={
-                                selectedTable === table.id
-                                  ? "available-table selected"
-                                  : "available-table"
-                              }
-                              key={table.id}
-                              onClick={() => setSelectedTable(table.id)}
-                            >
-                              <span>
-                                <strong>{table.label}</strong>
-                                <small>До {table.capacity} гостей</small>
-                              </span>
-                              <span className="table-radio">
-                                {selectedTable === table.id && <i />}
-                              </span>
+                        <div className="available-table-list interactive-dining">
+                          <div className="dining-map-heading">
+                            <div>
+                              <div className="section-kicker">СХЕМА ЇДАЛЬНІ</div>
+                              <h2>Оберіть місце за столом</h2>
+                            </div>
+                            <button className="map-refresh" onClick={() => void loadDiningMap()} disabled={mapLoading}>
+                              {mapLoading ? "Оновлюємо…" : "Оновити місця"}
                             </button>
-                          ))}
-                          <button
-                            className="button button-dark"
-                            disabled={!selectedTable || bookingLoading}
-                            onClick={bookDiningTable}
-                          >
-                            {bookingLoading
-                              ? "Зберігаємо…"
-                              : editingReservationId ? "Зберегти зміни" : "Підтвердити бронювання"}{" "}
-                            <Check size={16} />
-                          </button>
+                          </div>
+                          <div className="dining-map-legend">
+                            <span><i className="legend-free" /> Вільне місце</span>
+                            <span><i className="legend-partial" /> Обране вами</span>
+                            <span><i className="legend-full" /> Зайняте</span>
+                          </div>
+                          <p className="dining-map-hint">Схема доступна одразу. Оберіть стіл, потім призначте кожній людині конкретне місце.</p>
+                          <div className="floorplan-viewport">
+                            <div className="floorplan-room">
+                              <svg className="floorplan-walls" viewBox="0 0 100 1000" preserveAspectRatio="none" aria-hidden="true">
+                                <path d="M0 0H100V1000H2V850H35V610M35 545V310H0V0" />
+                              </svg>
+                              {availableTables.map((table, index) => {
+                                const tableNumber = Number(table.label.match(/\d+/)?.[0] ?? index + 1);
+                                const tableClass = String(tableNumber).padStart(2, "0");
+                                return (
+                                  <button
+                                    key={table.id}
+                                    className={`floor-table floor-table-${tableClass} ${table.occupiedSeats ? "partly-occupied" : "has-space"} ${selectedTable === table.id ? "booking-selected" : ""}`}
+                                    disabled={mapLoading}
+                                    onClick={() => {
+                                      if (selectedTable !== table.id) {
+                                        setSelectedTable("");
+                                        setSeatAssignments({});
+                                        setSelectedGuestIndex(0);
+                                      }
+                                      setSelectedMapTable(table.id);
+                                    }}
+                                    aria-label={`${table.label}, ${table.occupiedSeats} зайнято, ${table.freeSeats} вільно`}
+                                  >
+                                    <span className="floor-chair-list">
+                                      {table.seats.map((seat) => <i key={seat.number} className={seat.guestName ? "occupied" : selectedTable === table.id && seatAssignments[seat.number] !== undefined ? "assigned" : ""} />)}
+                                    </span>
+                                    <span className="floor-table-surface">
+                                      <b>{tableNumber}</b>
+                                      {/* <small>{table.occupiedSeats}/10</small> */}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                              <span className="floor-entry-label">ВХІД →</span>
+                            </div>
+                          </div>
+                          {selectedTable && (() => {
+                            const chosen = availableTables.find((table) => table.id === selectedTable);
+                            return chosen ? (
+                              <div className="selected-table-summary">
+                                <span><Check size={16} /> Обрано {chosen.label} · {Object.keys(seatAssignments).length}/{bookingNames.length} місць для вашої компанії</span>
+                                <button className="button button-dark" disabled={Object.keys(seatAssignments).length !== bookingNames.length || bookingNames.some((name) => !guestDirectory.includes(name.trim())) || new Set(bookingNames).size !== bookingNames.length || bookingLoading} onClick={bookDiningTable}>
+                                  {bookingLoading ? "Зберігаємо…" : "Забронювати стіл"}
+                                  <ArrowRight size={16} />
+                                </button>
+                              </div>
+                            ) : null;
+                          })()}
                         </div>
                       )}
-                    </>
-                  )}
                 </>
               )}
               {tab === "program" && (
@@ -2716,6 +2721,102 @@ function App() {
             </div>
           </main>
         </div>
+      )}
+
+      {selectedMapTable && (() => {
+        const table = availableTables.find((item) => item.id === selectedMapTable);
+        if (!table) return null;
+        const occupants = table.seats.filter((seat) => seat.guestName);
+        const assignedCount = Object.keys(seatAssignments).length;
+        const replaceableSeats = table.seats.filter((seat) => seat.mine).length;
+        const allAssigned = assignedCount === bookingNames.length && bookingNames.every((name) => guestDirectory.includes(name.trim())) && new Set(bookingNames).size === bookingNames.length && table.freeSeats + replaceableSeats >= bookingNames.length;
+        const assignedSeatFor = (guestIndex: number) => Number(Object.entries(seatAssignments).find(([, assigned]) => assigned === guestIndex)?.[0]) || null;
+        return (
+          <div className="table-detail-backdrop" onClick={() => setSelectedMapTable(null)}>
+            <section className="table-detail-modal" role="dialog" aria-modal="true" aria-label={`Інформація про ${table.label}`} onClick={(event) => event.stopPropagation()}>
+              <button className="table-detail-close" onClick={() => setSelectedMapTable(null)} aria-label="Закрити"><X size={20} /></button>
+              <div className="section-kicker">СХЕМА ЇДАЛЬНІ</div>
+              <h2>{table.label}</h2>
+              <div className="table-detail-diagram" aria-label={`Стіл на 10 місць, ${table.occupiedSeats} зайнято`}>
+                {table.seats.map((seat) => {
+                  const assignedGuest = seatAssignments[seat.number];
+                  const occupied = Boolean(seat.guestName && !seat.mine);
+                  const mine = Boolean(seat.guestName && seat.mine);
+                  return (
+                    <button
+                      key={seat.number}
+                      type="button"
+                      disabled={occupied}
+                      className={`seat-pick seat-pick-${seat.number} ${occupied ? "occupied" : assignedGuest !== undefined ? "assigned" : mine ? "owned" : ""}`}
+                      aria-label={occupied ? `Місце ${seat.number}: ${seat.guestName}` : assignedGuest !== undefined ? `Місце ${seat.number}: ${bookingNames[assignedGuest]}` : mine ? `Ваше місце ${seat.number}, можна залишити або замінити` : `Обрати місце ${seat.number}`}
+                      title={occupied ? `${seat.guestName} · місце ${seat.number}` : mine ? `Ваше місце · ${seat.number}` : `Місце ${seat.number}`}
+                      onClick={() => assignSeat(seat.number)}
+                    >
+                      {occupied ? seat.guestName?.slice(0, 1) : assignedGuest !== undefined ? bookingNames[assignedGuest]?.slice(0, 1) || seat.number : mine ? seat.guestName?.slice(0, 1) : seat.number}
+                    </button>
+                  );
+                })}
+                <div className="table-detail-surface"><strong>{table.occupiedSeats}/10</strong><span>місць зайнято</span></div>
+              </div>
+              <p className="table-seat-caption">4 місця з кожного довгого боку та по одному з торців</p>
+              <div className="seat-guest-picker">
+                <strong>Оберіть, кому призначаєте місце</strong>
+                <div>
+                  {bookingNames.map((name, index) => {
+                    const seatNumber = assignedSeatFor(index);
+                    return (
+                      <button key={index} className={selectedGuestIndex === index ? "active" : ""} onClick={() => setSelectedGuestIndex(index)}>
+                        <span>{name.trim() || `Гість ${index + 1}`}</span>
+                        <small>{seatNumber ? `Місце ${seatNumber}` : "Оберіть місце"}</small>
+                      </button>
+                    );
+                  })}
+                </div>
+                <small>Натисніть на вільне місце за столом, щоб призначити його вибраній людині.</small>
+              </div>
+              {table.freeSeats + replaceableSeats < bookingNames.length && <p className="table-no-room">Для всієї компанії за цим столом не вистачає вільних місць.</p>}
+              <div className="table-occupants">
+                <strong>Хто вже сидить за столом</strong>
+                {occupants.length ? (
+                  <ul>{occupants.map((seat) => <li key={seat.number}><span>{seat.guestName}</span><small>місце {seat.number}</small></li>)}</ul>
+                ) : <p>Поки всі місця вільні.</p>}
+              </div>
+              <div className="table-detail-footer">
+                <span>{table.freeSeats} місць вільно{replaceableSeats ? ` · ${replaceableSeats} ваше бронювання` : ""}</span>
+                <button className="button button-dark" disabled={!allAssigned || mapLoading} onClick={() => { setSelectedTable(table.id); setSelectedMapTable(null); }}>
+                  Підтвердити місця ({assignedCount}/{bookingNames.length}) {allAssigned && <Check size={16} />}
+                </button>
+              </div>
+            </section>
+          </div>
+        );
+      })()}
+
+      {!appInstalled && !installDismissed && (installPrompt || iosDevice) && (
+        <aside className={iosDevice && iosInstallHelp ? "install-banner expanded" : "install-banner"} aria-label="Встановити додаток">
+          <div className="install-banner-icon"><Download size={19} /></div>
+          <div className="install-banner-copy">
+            <strong>Сімейний вечір — завжди під рукою</strong>
+            <span>Додайте гостьовий центр на головний екран.</span>
+          </div>
+          {iosDevice && iosInstallHelp && (
+            <img
+              className="install-ios-guide"
+              src="/ios-install-guide.svg"
+              alt="Інструкція: у Safari натисніть «Поділитися», виберіть «На початковий екран», потім натисніть «Додати»."
+            />
+          )}
+          <button className="install-banner-action" onClick={() => void installApp()}>
+            {iosDevice ? (iosInstallHelp ? "Зрозуміло" : "Як встановити") : "Встановити"}
+          </button>
+          <button
+            className="install-banner-close"
+            onClick={() => setInstallDismissed(true)}
+            aria-label="Закрити пропозицію встановлення"
+          >
+            <X size={17} />
+          </button>
+        </aside>
       )}
 
       {selectedPhoto && (

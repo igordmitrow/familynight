@@ -7,6 +7,7 @@ import { GuestAuthService } from './guest-auth.service.js';
 import { DatabaseService } from './database.service.js';
 import { PhotoStatus, PhotoSubmission, RiddleAssignment } from './entities.js';
 import { ImageStoreService } from './image-store.service.js';
+import { PushService } from './push.controller.js';
 
 const MAX_SIZE = 15 * 1024 * 1024;
 const allowedMime = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -57,7 +58,7 @@ export class PhotosController {
 
 @Controller('organizer/photos')
 export class PhotoModerationController {
-  constructor(private readonly auth: GuestAuthService, private readonly db: DatabaseService, private readonly imageStore: ImageStoreService) {}
+  constructor(private readonly auth: GuestAuthService, private readonly db: DatabaseService, private readonly imageStore: ImageStoreService, private readonly push: PushService) {}
   @Get() async pending(@Headers('x-organizer-key') key?: string) {
     if (!(await this.auth.authorizeOrganizer(key))) throw new UnauthorizedException();
     const records = await this.db.repo(PhotoSubmission).find({ where: { status: PhotoStatus.PENDING }, order: { submittedAt: 'ASC' }, relations: { guest: true, assignment: true } });
@@ -74,7 +75,13 @@ export class PhotoModerationController {
     if (!(await this.auth.authorizeOrganizer(key))) throw new UnauthorizedException();
     if (!['APPROVED','REJECTED'].includes(body?.status ?? '') || (body.caption?.length ?? 0) > 300) throw new BadRequestException('Вкажіть статус та підпис до 300 символів.');
     const repo = this.db.repo(PhotoSubmission); const photo = await repo.findOneBy({ id }); if (!photo) throw new NotFoundException('Фото не знайдено.');
+    const previousStatus = photo.status;
     photo.status = body.status as PhotoStatus; photo.caption = body.caption?.trim() || null; photo.reviewedAt = new Date(); await repo.save(photo);
-    return { id, status: photo.status, caption: photo.caption, reviewedAt: photo.reviewedAt };
+    let push = { sent: 0, failed: 0, subscriptions: 0 };
+    if (previousStatus !== photo.status) {
+      const approved = photo.status === PhotoStatus.APPROVED;
+      push = await this.push.notifyGuest(photo.guestId, approved ? 'Фото схвалено' : 'Результат перевірки фото', approved ? 'Ваше фото схвалили й додали до спільної галереї.' : 'Організатор переглянув ваше фото. Перевірте результат у гостьовому кабінеті.', '/?tab=mission');
+    }
+    return { id, status: photo.status, caption: photo.caption, reviewedAt: photo.reviewedAt, push };
   }
 }

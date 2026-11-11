@@ -11,10 +11,11 @@ import { CafeOperationsController, PublicMenuController, QROrdersController } fr
 import { ReservationAdminController, ReservationsController } from './reservations.controller.js';
 import { PublicScheduleController, ScheduleAdminController } from './schedule.controller.js';
 import { ImageStoreService } from './image-store.service.js';
+import { PushController, PushService } from './push.controller.js';
 
 @Module({
   imports: [TypeOrmModule.forRootAsync({ useFactory: () => ({ type: 'postgres' as const, url: process.env.DATABASE_URL?.replace(/\?schema=public$/, ''), entities: ENTITIES, synchronize: process.env.TYPEORM_SYNCHRONIZE === 'true' }) }), ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 1000 }])],
-  controllers: [HealthController, GuestAuthController, GuestCodeAdminController, PhotosController, PhotoModerationController, PublicMenuController, QROrdersController, CafeOperationsController, ReservationsController, ReservationAdminController, PublicScheduleController, ScheduleAdminController],
-  providers: [DatabaseService, GuestAuthService, ImageStoreService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
+  controllers: [HealthController, GuestAuthController, GuestCodeAdminController, PhotosController, PhotoModerationController, PublicMenuController, QROrdersController, CafeOperationsController, ReservationsController, ReservationAdminController, PublicScheduleController, ScheduleAdminController, PushController],
+  providers: [DatabaseService, GuestAuthService, ImageStoreService, PushService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule {}

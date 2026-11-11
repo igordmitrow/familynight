@@ -34,9 +34,16 @@ async function main() {
   const cafe = source.getRepository(CafeTable); let cafeTable = await cafe.findOneBy({ qrToken: 'DEMO-QR-HALL-01' });
   if (!cafeTable) cafeTable = cafe.create({ id: 'demo-cafe-table-1', qrToken: 'DEMO-QR-HALL-01', label: 'Зала · стіл 1', zone: 'Велика зала' });
   cafeTable.label = 'Зала · стіл 1'; cafeTable.zone = 'Велика зала'; cafeTable.active = true; await cafe.save(cafeTable);
-  const dining = source.getRepository(DiningTable); let diningTable = await dining.findOneBy({ id: 'demo-dining-table-1' });
-  if (!diningTable) diningTable = dining.create({ id: 'demo-dining-table-1', label: 'Їдальня · стіл 1', capacity: 6 });
-  diningTable.label = 'Їдальня · стіл 1'; diningTable.capacity = 6; diningTable.active = true; await dining.save(diningTable);
+  const dining = source.getRepository(DiningTable);
+  const floorTables = [
+    ['demo-dining-table-1', 'Стіл 01'],
+    ...Array.from({ length: 13 }, (_, index) => [`dining-floor-${String(index + 2).padStart(2, '0')}`, `Стіл ${String(index + 2).padStart(2, '0')}`]),
+  ];
+  for (const [id, label] of floorTables) {
+    let table = await dining.findOneBy({ id });
+    if (!table) table = dining.create({ id, label, capacity: 10 });
+    table.label = label; table.capacity = 10; table.active = true; await dining.save(table);
+  }
   const schedule = source.getRepository(ScheduleItem);
   const program = [
     ['demo-schedule-1600', 'Зустрічаємось', 'Вітання, кава та перші обійми.', '2026-11-07T14:00:00.000Z', 'Вхід'],
