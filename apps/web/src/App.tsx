@@ -148,6 +148,9 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
   const [reservationsLoading, setReservationsLoading] = useState(false);
   const [reservationActionId, setReservationActionId] = useState<string | null>(null);
   const [menu, setMenu] = useState<ApiMenuItem[]>([]);
+  const [menuLoading, setMenuLoading] = useState(false);
+  const [menuError, setMenuError] = useState("");
+  const [menuRetry, setMenuRetry] = useState(0);
   const [statusMessage, setStatusMessage] = useState("");
   const [guestName, setGuestName] = useState("");
   const [tableLabel, setTableLabel] = useState("Музейна зона");
@@ -249,6 +252,22 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
       window.clearInterval(timer);
     };
   }, [savedKey, section, mode]);
+
+  useEffect(() => {
+    if (!savedKey || (mode !== "waiter" && mode !== "organizer")) return;
+    let active = true;
+    setMenuLoading(true);
+    setMenuError("");
+    fetch(API + "/menu")
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Не вдалося завантажити меню.");
+        return await response.json() as ApiMenuItem[];
+      })
+      .then((data) => { if (active) setMenu(data); })
+      .catch((error) => { if (active) setMenuError(error instanceof Error ? error.message : "Меню тимчасово недоступне."); })
+      .finally(() => { if (active) setMenuLoading(false); });
+    return () => { active = false; };
+  }, [savedKey, mode, menuRetry]);
 
   useEffect(() => {
     if (!savedKey || mode !== "organizer" || section !== "reservations") return;
@@ -489,7 +508,12 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
         />
       </label>
       <div className="waiter-items">
-        {menu.map((item) => (
+        {menuLoading ? <div className="staff-menu-message">Завантажуємо меню…</div> : menuError ? (
+          <div className="staff-menu-message error" role="alert">
+            <span>{menuError}</span>
+            <button type="button" onClick={() => setMenuRetry((value) => value + 1)}>Спробувати ще раз</button>
+          </div>
+        ) : menu.length === 0 ? <div className="staff-menu-message">Немає доступних позицій меню.</div> : menu.map((item) => (
           <div key={item.id}>
             <span>{item.name}</span>
             <div>

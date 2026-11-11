@@ -3016,6 +3016,22 @@ a {
   border-top: 1px solid #ece9df;
   margin-top: 12px;
 }
+.staff-menu-message {
+  min-height: 54px;
+  color: #77776e;
+  font-size: 10px;
+}
+.staff-menu-message.error {
+  align-items: center;
+  color: #985d47;
+}
+.staff-menu-message button {
+  width: auto;
+  height: auto;
+  padding: 5px 8px;
+  white-space: nowrap;
+  font-size: 9px;
+}
 .waiter-items > div {
   display: flex;
   align-items: center;
