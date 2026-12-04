@@ -24,10 +24,29 @@ export class Guest extends CuidEntity {
   @Column('boolean', { default: true }) codeActive!: boolean;
   @CreateDateColumn({ type: 'timestamp' }) createdAt!: Date;
   @OneToOne(() => RiddleAssignment, (a) => a.guest) assignment?: RiddleAssignment | null;
+  @OneToMany(() => GuestCoupleMember, (member) => member.guest) coupleMemberships?: GuestCoupleMember[];
   @OneToMany(() => PhotoSubmission, (p) => p.guest) submissions?: PhotoSubmission[];
   @OneToMany(() => Reservation, (r) => r.guest) reservations?: Reservation[];
   @OneToMany(() => Order, (o) => o.guest) orders?: Order[];
   @OneToMany(() => GuestSession, (s) => s.guest) sessions?: GuestSession[];
+}
+
+@Entity({ name: 'GuestCouple' })
+export class GuestCouple extends CuidEntity {
+  @CreateDateColumn({ type: 'timestamp' }) createdAt!: Date;
+  @OneToMany(() => GuestCoupleMember, (member) => member.couple, { cascade: true }) members?: GuestCoupleMember[];
+  @OneToMany(() => RiddleAssignment, (assignment) => assignment.targetCouple) assignments?: RiddleAssignment[];
+  @OneToMany(() => RiddleAssignment, (assignment) => assignment.ownerCouple) ownerAssignments?: RiddleAssignment[];
+}
+
+@Entity({ name: 'GuestCoupleMember' })
+@Index(['guestId'], { unique: true })
+@Index(['coupleId'])
+export class GuestCoupleMember extends CuidEntity {
+  @Column('text') coupleId!: string;
+  @Column('text') guestId!: string;
+  @ManyToOne(() => GuestCouple, (couple) => couple.members, { onDelete: 'CASCADE' }) @JoinColumn({ name: 'coupleId' }) couple!: GuestCouple;
+  @ManyToOne(() => Guest, (guest) => guest.coupleMemberships, { onDelete: 'CASCADE' }) @JoinColumn({ name: 'guestId' }) guest!: Guest;
 }
 
 @Entity({ name: 'GuestSession' })
@@ -63,13 +82,18 @@ export class StaffUser extends CuidEntity {
 }
 
 @Entity({ name: 'RiddleAssignment' })
+@Index(['ownerCoupleId'], { unique: true, where: '"ownerCoupleId" IS NOT NULL' })
 export class RiddleAssignment extends CuidEntity {
   @Column('text') guestId!: string;
   @Column({ type: 'enum', enum: TargetKind, enumName: 'TargetKind' }) targetKind!: TargetKind;
   @Column('text') riddleText!: string;
   @Column('text', { array: true }) targetGuestIds!: string[];
+  @Column('text', { nullable: true }) targetCoupleId!: string | null;
+  @Column('text', { nullable: true }) ownerCoupleId!: string | null;
   @Column('boolean', { default: true }) active!: boolean;
   @OneToOne(() => Guest, (g) => g.assignment, { onDelete: 'CASCADE' }) @JoinColumn({ name: 'guestId' }) guest!: Guest;
+  @ManyToOne(() => GuestCouple, (couple) => couple.assignments, { nullable: true, onDelete: 'RESTRICT' }) @JoinColumn({ name: 'targetCoupleId' }) targetCouple?: GuestCouple | null;
+  @ManyToOne(() => GuestCouple, (couple) => couple.ownerAssignments, { nullable: true, onDelete: 'RESTRICT' }) @JoinColumn({ name: 'ownerCoupleId' }) ownerCouple?: GuestCouple | null;
   @OneToMany(() => PhotoSubmission, (p) => p.assignment) submissions?: PhotoSubmission[];
   @CreateDateColumn({ type: 'timestamp' }) createdAt!: Date;
   @UpdateDateColumn({ type: 'timestamp' }) updatedAt!: Date;
@@ -188,4 +212,4 @@ export class VenueMap {
   @Column('text', { nullable: true }) description!: string | null;
 }
 
-export const ENTITIES = [Guest, GuestSession, PushSubscription, StaffUser, RiddleAssignment, PhotoSubmission, CafeTable, MenuItem, Order, OrderItem, DiningTable, Reservation, ScheduleItem, CafeHours, VenueMap];
+export const ENTITIES = [Guest, GuestSession, PushSubscription, StaffUser, GuestCouple, GuestCoupleMember, RiddleAssignment, PhotoSubmission, CafeTable, MenuItem, Order, OrderItem, DiningTable, Reservation, ScheduleItem, CafeHours, VenueMap];

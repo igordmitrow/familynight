@@ -4,6 +4,7 @@ import { Request, Response } from 'express';
 import { IsNull } from 'typeorm';
 import { DatabaseService } from './database.service.js';
 import { Guest, GuestSession } from './entities.js';
+import { assignmentForGuest } from './couples.js';
 
 const COOKIE = 'fn_guest_session';
 const SESSION_DAYS = 14;
@@ -27,10 +28,10 @@ export class GuestAuthService {
   }
 
   async profile(guestId: string) {
-    const guest = await this.db.repo(Guest).findOne({ where: { id: guestId }, relations: { assignment: true } });
+    const guest = await this.db.repo(Guest).findOneBy({ id: guestId });
     if (!guest) throw new UnauthorizedException();
-    const a = guest.assignment;
-    return { id: guest.id, displayName: guest.displayName, assignment: a?.active ? { id: a.id, riddleText: a.riddleText, targetKind: a.targetKind } : null };
+    const assignment = await assignmentForGuest(this.db, guest.id);
+    return { id: guest.id, displayName: guest.displayName, assignment: assignment ? { id: assignment.id, riddleText: assignment.riddleText, targetKind: assignment.targetKind } : null };
   }
 
   async guestIdFromRequest(request: Request): Promise<string> {

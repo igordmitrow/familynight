@@ -118,16 +118,7 @@ type StaffReservation = {
   table: { id: string; label: string };
   guest: { displayName: string };
 };
-type DeferredInstallPrompt = Event & {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
-};
 const API = import.meta.env.VITE_API_URL ?? "http://localhost:3000/api";
-function vapidApplicationKey(value: string) {
-  const padding = "=".repeat((4 - value.length % 4) % 4);
-  const base64 = (value + padding).replace(/-/g, "+").replace(/_/g, "/");
-  return Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
-}
 const TRAILER_URL = import.meta.env.VITE_TRAILER_URL ?? "";
 const allergenInfo = (allergens: string[] | null) => allergens?.length
   ? `Алергени: ${allergens.join(", ")}. Точний склад уточнюйте у персоналу.`
@@ -1086,14 +1077,6 @@ function App() {
           : null;
   const [guest, setGuest] = useState(false);
   const [profile, setProfile] = useState<GuestProfile | null>(null);
-  const [pushBusy, setPushBusy] = useState(false);
-  const [pushMessage, setPushMessage] = useState("");
-  const [pushEnabled, setPushEnabled] = useState(false);
-  const [installPrompt, setInstallPrompt] = useState<DeferredInstallPrompt | null>(null);
-  const [iosInstallHelp, setIosInstallHelp] = useState(false);
-  const [iosDevice, setIosDevice] = useState(false);
-  const [installDismissed, setInstallDismissed] = useState(false);
-  const [appInstalled, setAppInstalled] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [trailerOpen, setTrailerOpen] = useState(false);
@@ -1126,6 +1109,7 @@ function App() {
   const [catalogRetry, setCatalogRetry] = useState(0);
   const [scheduleData, setScheduleData] = useState<ScheduleData | null>(null);
   const [guestDirectory, setGuestDirectory] = useState<string[]>([]);
+  const [guestCouples, setGuestCouples] = useState<{ firstName: string; secondName: string }[]>([]);
   const [activeGuestInput, setActiveGuestInput] = useState<number | null>(null);
   const [bookingNames, setBookingNames] = useState<string[]>([""]);
   const [bookingNote, setBookingNote] = useState("");
@@ -1358,14 +1342,23 @@ function App() {
     void fetch(`${API}/reservations/guests`, { credentials: "include" })
       .then(async (response) => {
         if (!response.ok) throw new Error("Не вдалося завантажити список гостей.");
-        return await response.json() as string[];
+        return await response.json() as { names: string[]; couples: { firstName: string; secondName: string }[] };
       })
-      .then((names) => {
+      .then(({ names, couples }) => {
         if (!active) return;
         setGuestDirectory(names);
+        setGuestCouples(couples);
         setBookingNames((current) => current.length === 1 && !current[0] && profile?.displayName
           ? [profile.displayName]
           : current);
+        if (profile?.displayName) {
+          const partner = couples.find((pair) => pair.firstName === profile.displayName || pair.secondName === profile.displayName);
+          if (partner) setBookingNames((current) => current.includes(profile.displayName!)
+            ? current.includes(partner.firstName === profile.displayName ? partner.secondName : partner.firstName)
+              ? current
+              : [...current, partner.firstName === profile.displayName ? partner.secondName : partner.firstName]
+            : current);
+        }
       })
       .catch(() => { if (active) setGuestDirectory([]); });
     return () => { active = false; };
@@ -1422,102 +1415,6 @@ function App() {
     setFileName("");
     setMobileMenu(false);
     window.scrollTo(0, 0);
-  }
-
-  useEffect(() => {
-    const userAgent = window.navigator.userAgent;
-    const isIOS = /iPad|iPhone|iPod/.test(userAgent) ||
-      (window.navigator.platform === "MacIntel" && window.navigator.maxTouchPoints > 1);
-    const standalone = window.matchMedia("(display-mode: standalone)").matches ||
-      ("standalone" in window.navigator && Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone));
-    setIosDevice(isIOS);
-    setAppInstalled(standalone);
-
-    const onBeforeInstallPrompt = (event: Event) => {
-      event.preventDefault();
-      setInstallPrompt(event as DeferredInstallPrompt);
-    };
-    const onInstalled = () => {
-      setAppInstalled(true);
-      setInstallPrompt(null);
-      setInstallDismissed(true);
-    };
-    window.addEventListener("beforeinstallprompt", onBeforeInstallPrompt);
-    window.addEventListener("appinstalled", onInstalled);
-    return () => {
-      window.removeEventListener("beforeinstallprompt", onBeforeInstallPrompt);
-      window.removeEventListener("appinstalled", onInstalled);
-    };
-  }, []);
-
-  async function installApp() {
-    if (!installPrompt) {
-      if (iosDevice) setIosInstallHelp((current) => !current);
-      return;
-    }
-    await installPrompt.prompt();
-    await installPrompt.userChoice;
-    setInstallPrompt(null);
-  }
-
-  useEffect(() => {
-    if (!guest || !('serviceWorker' in navigator) || !('PushManager' in window)) {
-      setPushEnabled(false);
-      return;
-    }
-    let active = true;
-    void navigator.serviceWorker.ready
-      .then((registration) => registration.pushManager.getSubscription())
-      .then((subscription) => { if (active) setPushEnabled(Boolean(subscription)); })
-      .catch(() => undefined);
-    return () => { active = false; };
-  }, [guest]);
-
-  async function togglePushNotifications() {
-    if (!profile || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-      setPushMessage('Push-сповіщення не підтримуються цим браузером.');
-      return;
-    }
-    const permissionRequest = pushEnabled && Notification.permission !== 'default'
-      ? Promise.resolve(Notification.permission)
-      : Notification.requestPermission();
-    setPushBusy(true);
-    setPushMessage('');
-    try {
-      const registration = await navigator.serviceWorker.ready;
-      let subscription = await registration.pushManager.getSubscription();
-      if (subscription && pushEnabled) {
-        const deleteResponse = await fetch(`${API}/push/subscriptions`, {
-          method: 'DELETE', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint: subscription.endpoint }),
-        });
-        if (!deleteResponse.ok) throw new Error('Не вдалося вимкнути сповіщення на сервері.');
-        await subscription.unsubscribe();
-        setPushEnabled(false);
-        setPushMessage('Push-сповіщення вимкнено.');
-        return;
-      }
-      const permission = await permissionRequest;
-      if (permission !== 'granted') throw new Error('Дозвольте сповіщення у запиті браузера.');
-      if (!subscription) {
-        const keyResponse = await fetch(`${API}/push/public-key`, { credentials: 'include' });
-        const keyData = await keyResponse.json() as { publicKey?: string; message?: string };
-        if (!keyResponse.ok || !keyData.publicKey) throw new Error(keyData.message || 'На сервері не налаштовано VAPID-ключ.');
-        subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidApplicationKey(keyData.publicKey) });
-      }
-      const saveResponse = await fetch(`${API}/push/subscriptions`, {
-        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(subscription),
-      });
-      if (!saveResponse.ok) {
-        const data = await saveResponse.json().catch(() => ({})) as { message?: string };
-        throw new Error(data.message || 'Не вдалося зберегти push-підписку.');
-      }
-      setPushEnabled(true);
-      setPushMessage('Сповіщення про замовлення, фото й бронювання увімкнено.');
-    } catch (error) {
-      setPushMessage(error instanceof Error ? error.message : 'Не вдалося налаштувати сповіщення.');
-    } finally {
-      setPushBusy(false);
-    }
   }
 
   async function submitPhoto() {
@@ -1595,6 +1492,20 @@ function App() {
       .filter(([, assigned]) => assigned !== guestIndex)
       .map(([seat, assigned]) => [seat, assigned > guestIndex ? assigned - 1 : assigned])));
     setSelectedGuestIndex((current) => Math.max(0, current > guestIndex ? current - 1 : current));
+  }
+
+  function selectBookingGuest(guestIndex: number, guestName: string) {
+    setBookingNames((current) => {
+      const next = current.map((item, index) => index === guestIndex ? guestName : item);
+      const couple = guestCouples.find((pair) => pair.firstName === guestName || pair.secondName === guestName);
+      if (!couple) return next;
+      const partner = couple.firstName === guestName ? couple.secondName : couple.firstName;
+      if (next.includes(partner)) return next;
+      const emptyIndex = next.findIndex((name, index) => index !== guestIndex && !name);
+      if (emptyIndex >= 0) next[emptyIndex] = partner;
+      else if (next.length < 10) next.push(partner);
+      return next;
+    });
   }
 
   async function bookDiningTable() {
@@ -1999,12 +1910,6 @@ function App() {
                 сімейний вечір
               </div>
               <span className="guest-date">СУБОТА · ДЕНЬ ЗУСТРІЧІ</span>
-              <div className="push-controls">
-                <button className={pushEnabled ? "push-toggle enabled" : "push-toggle"} onClick={() => void togglePushNotifications()} disabled={pushBusy}>
-                  {pushBusy ? 'Налаштування…' : pushEnabled ? 'Сповіщення увімкнено' : 'Увімкнути сповіщення'}
-                </button>
-                {pushMessage && <small role="status">{pushMessage}</small>}
-              </div>
               <button
                 className="avatar"
                 title={profile?.displayName ?? "Гість"}
@@ -2095,15 +2000,21 @@ function App() {
                         <span>ЗНАЙДИ СВОЮ ЛЮДИНУ</span>
                         <span>№ 01</span>
                       </div>
-                      <div className="shadow-portrait">
+                      <div className="shadow-portrait" role="img" aria-label={profile?.assignment?.targetKind === "COUPLE" ? "Силуети чоловіка та жінки" : "Силует однієї людини"}>
                         <div className="portrait-halo" />
-                        <div className="portrait-silhouette">
-                          <span />
-                        </div>
+                        {profile?.assignment?.targetKind === "COUPLE" ? (
+                          <div className="portrait-pair" aria-hidden="true">
+                            <img src="/couple-portrait-with-frame-svgrepo-com.svg" alt="" />
+                          </div>
+                        ) : (
+                          <div className="portrait-single" aria-hidden="true">
+                            <img src="/bust-in-silhouette-svgrepo-com.svg" alt="" />
+                          </div>
+                        )}
                         <span className="portrait-label">
                           {profile?.assignment?.targetKind === "COUPLE"
-                            ? "ПАРА"
-                            : "ОДНА ОСОБА"}
+                            ? "Пара"
+                            : "Одна особа"}
                         </span>
                       </div>
                       <div className="riddle-text">
@@ -2529,7 +2440,7 @@ function App() {
                                     <div className="guest-search-options" role="listbox">
                                       {guestDirectory.filter((guestName) => guestName.toLocaleLowerCase().includes(name.toLocaleLowerCase()) && !bookingNames.some((chosen, chosenIndex) => chosenIndex !== index && chosen === guestName)).slice(0, 8).map((guestName) => (
                                         <button key={guestName} type="button" role="option" onClick={() => {
-                                          setBookingNames((current) => current.map((item, itemIndex) => itemIndex === index ? guestName : item));
+                                          selectBookingGuest(index, guestName);
                                           setActiveGuestInput(null);
                                         }}>{guestName}</button>
                                       ))}
@@ -2791,33 +2702,6 @@ function App() {
           </div>
         );
       })()}
-
-      {!appInstalled && !installDismissed && (installPrompt || iosDevice) && (
-        <aside className={iosDevice && iosInstallHelp ? "install-banner expanded" : "install-banner"} aria-label="Встановити додаток">
-          <div className="install-banner-icon"><Download size={19} /></div>
-          <div className="install-banner-copy">
-            <strong>Сімейний вечір — завжди під рукою</strong>
-            <span>Додайте гостьовий центр на головний екран.</span>
-          </div>
-          {iosDevice && iosInstallHelp && (
-            <img
-              className="install-ios-guide"
-              src="/ios-install-guide.svg"
-              alt="Інструкція: у Safari натисніть «Поділитися», виберіть «На початковий екран», потім натисніть «Додати»."
-            />
-          )}
-          <button className="install-banner-action" onClick={() => void installApp()}>
-            {iosDevice ? (iosInstallHelp ? "Зрозуміло" : "Як встановити") : "Встановити"}
-          </button>
-          <button
-            className="install-banner-close"
-            onClick={() => setInstallDismissed(true)}
-            aria-label="Закрити пропозицію встановлення"
-          >
-            <X size={17} />
-          </button>
-        </aside>
-      )}
 
       {selectedPhoto && (
         <div

@@ -2,12 +2,13 @@ import { BadRequestException, Body, ConflictException, Controller, Get, Headers,
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Request, Response } from 'express';
 import { memoryStorage } from 'multer';
-import { randomUUID } from 'node:crypto';
+import { In } from 'typeorm';
 import { GuestAuthService } from './guest-auth.service.js';
 import { DatabaseService } from './database.service.js';
-import { PhotoStatus, PhotoSubmission, RiddleAssignment } from './entities.js';
+import { PhotoStatus, PhotoSubmission } from './entities.js';
 import { ImageStoreService } from './image-store.service.js';
 import { PushService } from './push.controller.js';
+import { assignmentForGuest, guestCoupleMap } from './couples.js';
 
 const MAX_SIZE = 15 * 1024 * 1024;
 const allowedMime = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -25,12 +26,13 @@ export class PhotosController {
   @UseInterceptors(FileInterceptor('photo', { storage: memoryStorage(), limits: { fileSize: MAX_SIZE, files: 1 }, fileFilter: (_req, file, callback) => callback(null, allowedMime.has(file.mimetype)) }))
   async upload(@Req() request: Request, @UploadedFile() file?: Express.Multer.File) {
     const guestId = await this.auth.guestIdFromRequest(request);
-    const previous = await this.db.repo(PhotoSubmission).findOne({ where: { guestId }, order: { submittedAt: 'DESC' } });
+    const partnerId = (await guestCoupleMap(this.db)).get(guestId);
+    const previous = await this.db.repo(PhotoSubmission).findOne({ where: { guestId: In(partnerId ? [guestId, partnerId] : [guestId]) }, order: { submittedAt: 'DESC' } });
     if (previous?.status === PhotoStatus.APPROVED) throw new ConflictException('Ваше фото вже схвалено — дякуємо! Повторне завантаження недоступне.');
     if (previous?.status === PhotoStatus.PENDING) throw new ConflictException('Фото вже очікує на перевірку. Ми повідомимо, коли організатор його перегляне.');
     if (!file) throw new BadRequestException('Додайте фото у форматі JPG, PNG або WebP (до 15 МБ).');
     const detected = detectImage(file.buffer); if (!detected || detected.mime !== file.mimetype) throw new BadRequestException('Файл не відповідає формату зображення.');
-    const assignment = await this.db.repo(RiddleAssignment).findOne({ where: { guestId, active: true }, select: { id: true } });
+    const assignment = await assignmentForGuest(this.db, guestId);
     if (!assignment) throw new BadRequestException('Для вашого профілю ще не призначили загадку.');
     const objectKey = await this.imageStore.storeImage(file.buffer, detected.mime);
     const repo = this.db.repo(PhotoSubmission); const submission = await repo.save(repo.create({ guestId, assignmentId: assignment.id, objectKey, caption: null, status: PhotoStatus.PENDING, reviewedAt: null }));
@@ -38,7 +40,8 @@ export class PhotosController {
   }
   @Get('mine') async mySubmission(@Req() request: Request) {
     const guestId = await this.auth.guestIdFromRequest(request);
-    const photo = await this.db.repo(PhotoSubmission).findOne({ where: { guestId }, order: { submittedAt: 'DESC' }, select: { id: true, status: true, submittedAt: true, reviewedAt: true } });
+    const partnerId = (await guestCoupleMap(this.db)).get(guestId);
+    const photo = await this.db.repo(PhotoSubmission).findOne({ where: { guestId: In(partnerId ? [guestId, partnerId] : [guestId]) }, order: { submittedAt: 'DESC' }, select: { id: true, status: true, submittedAt: true, reviewedAt: true } });
     return photo ?? { status: 'NONE', submittedAt: null, reviewedAt: null };
   }
   @Get() async gallery(@Req() request: Request) {
@@ -80,7 +83,10 @@ export class PhotoModerationController {
     let push = { sent: 0, failed: 0, subscriptions: 0 };
     if (previousStatus !== photo.status) {
       const approved = photo.status === PhotoStatus.APPROVED;
-      push = await this.push.notifyGuest(photo.guestId, approved ? 'Фото схвалено' : 'Результат перевірки фото', approved ? 'Ваше фото схвалили й додали до спільної галереї.' : 'Організатор переглянув ваше фото. Перевірте результат у гостьовому кабінеті.', '/?tab=mission');
+      const partnerId = (await guestCoupleMap(this.db)).get(photo.guestId);
+      const recipients = [...new Set([photo.guestId, ...(partnerId ? [partnerId] : [])])];
+      const results = await Promise.all(recipients.map((recipient) => this.push.notifyGuest(recipient, approved ? 'Фото схвалено' : 'Результат перевірки фото', approved ? 'Ваше спільне фото схвалили й додали до галереї.' : 'Організатор переглянув спільне фото. Перевірте результат у гостьовому кабінеті.', '/?tab=mission')));
+      push = results.reduce((total, result) => ({ sent: total.sent + result.sent, failed: total.failed + result.failed, subscriptions: total.subscriptions + result.subscriptions }), push);
     }
     return { id, status: photo.status, caption: photo.caption, reviewedAt: photo.reviewedAt, push };
   }

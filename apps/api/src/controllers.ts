@@ -1,10 +1,11 @@
-import { BadRequestException, Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, Headers, HttpCode, HttpStatus, Param, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { Request, Response } from 'express';
 import { In } from 'typeorm';
 import { GuestAuthService } from './guest-auth.service.js';
 import { DatabaseService } from './database.service.js';
-import { Guest, RiddleAssignment, TargetKind } from './entities.js';
+import { Guest, GuestCouple, GuestCoupleMember, PhotoSubmission, RiddleAssignment, TargetKind } from './entities.js';
+import { guestCouples } from './couples.js';
 
 @Controller()
 export class HealthController {
@@ -30,7 +31,18 @@ export class GuestCodeAdminController {
   @Get() async list(@Headers('x-organizer-key') key?: string) {
     if (!(await this.auth.authorizeOrganizer(key))) throw new UnauthorizedException();
     const guests = await this.db.repo(Guest).find({ select: { id: true, displayName: true, familyName: true, codeVersion: true, codeActive: true, createdAt: true }, relations: { assignment: true }, order: { displayName: 'ASC' } });
-    return guests.map(({ assignment, ...guest }) => ({ ...guest, assignment: assignment ? { id: assignment.id, active: assignment.active, targetKind: assignment.targetKind } : null }));
+    const guestsById = new Map(guests.map((guest) => [guest.id, guest]));
+    const couples = await guestCouples(this.db);
+    const coupleByGuest = new Map<string, (typeof couples)[number]>();
+    for (const couple of couples) {
+      coupleByGuest.set(couple.firstGuestId, couple);
+      coupleByGuest.set(couple.secondGuestId, couple);
+    }
+    return guests.map(({ assignment, ...guest }) => {
+      const couple = coupleByGuest.get(guest.id);
+      const partnerId = couple ? couple.firstGuestId === guest.id ? couple.secondGuestId : couple.firstGuestId : null;
+      return { ...guest, couple: couple && partnerId ? { id: couple.coupleId, partnerGuestId: partnerId, partnerDisplayName: guestsById.get(partnerId)?.displayName ?? null } : null, assignment: assignment ? { id: assignment.id, active: assignment.active, targetKind: assignment.targetKind, targetCoupleId: assignment.targetCoupleId } : null };
+    });
   }
   @Post() async create(@Body() body: { displayName?: string; familyName?: string }, @Headers('x-organizer-key') key?: string) {
     if (!(await this.auth.authorizeOrganizer(key))) throw new UnauthorizedException();
@@ -39,18 +51,83 @@ export class GuestCodeAdminController {
   }
   @Post(':id/rotate-code') async rotate(@Param('id') id: string, @Headers('x-organizer-key') key?: string) { if (!(await this.auth.authorizeOrganizer(key))) throw new UnauthorizedException(); return this.auth.rotateCode(id); }
   @Post(':id/revoke-code') async revoke(@Param('id') id: string, @Headers('x-organizer-key') key?: string) { if (!(await this.auth.authorizeOrganizer(key))) throw new UnauthorizedException(); return this.auth.revokeCode(id); }
-  @Post(':id/assignment') async setAssignment(@Param('id') id: string, @Body() body: { riddleText?: string; targetKind?: 'PERSON' | 'COUPLE'; targetGuestIds?: string[] }, @Headers('x-organizer-key') key?: string) {
+  @Post(':id/couple') async linkCouple(@Param('id') id: string, @Body() body: { partnerGuestId?: string }, @Headers('x-organizer-key') key?: string) {
     if (!(await this.auth.authorizeOrganizer(key))) throw new UnauthorizedException();
-    if (!body?.riddleText?.trim() || body.riddleText.length > 1000 || !['PERSON', 'COUPLE'].includes(body.targetKind ?? '') || !Array.isArray(body.targetGuestIds) || body.targetGuestIds.some((guestId) => typeof guestId !== 'string')) throw new BadRequestException('Перевірте текст загадки, тип цілі та список гостей.');
-    const required = body.targetKind === 'COUPLE' ? 2 : 1;
-    if (body.targetGuestIds.length !== required || new Set(body.targetGuestIds).size !== required) throw new BadRequestException(body.targetKind === 'COUPLE' ? 'Для пари вкажіть рівно двох гостей.' : 'Для однієї особи вкажіть рівно одного гостя.');
+    const partnerId = body?.partnerGuestId;
+    if (!partnerId || partnerId === id) throw new BadRequestException('Вкажіть іншого гостя як партнера.');
     const guestRepo = this.db.repo(Guest);
-    if ((await guestRepo.countBy({ id: In(body.targetGuestIds) })) !== required) throw new BadRequestException('Один чи кілька гостей не знайдені.');
+    if ((await guestRepo.countBy({ id: In([id, partnerId]) })) !== 2) throw new BadRequestException('Одного чи кількох гостей не знайдено.');
+    const members = this.db.repo(GuestCoupleMember);
+    const existing = await members.find({ where: [{ guestId: id }, { guestId: partnerId }] });
+    if (existing.length) {
+      if (existing.length === 2 && existing[0].coupleId === existing[1].coupleId) return { coupleId: existing[0].coupleId, guestIds: [id, partnerId] };
+      throw new ConflictException('Один із гостей уже входить до іншої пари. Спершу роз’єднайте її.');
+    }
+    return this.db.dataSource.transaction(async (manager) => {
+      const couple = await manager.getRepository(GuestCouple).save(manager.getRepository(GuestCouple).create({}));
+      await manager.getRepository(GuestCoupleMember).save([
+        manager.getRepository(GuestCoupleMember).create({ coupleId: couple.id, guestId: id }),
+        manager.getRepository(GuestCoupleMember).create({ coupleId: couple.id, guestId: partnerId }),
+      ]);
+      const assignmentRepo = manager.getRepository(RiddleAssignment);
+      const assignments = await assignmentRepo.find({ where: [{ guestId: id }, { guestId: partnerId }], order: { active: 'DESC', updatedAt: 'DESC', id: 'ASC' } });
+      if (assignments.length) {
+        const shared = assignments[0];
+        for (const duplicate of assignments.slice(1)) {
+          await manager.getRepository(PhotoSubmission).update({ assignmentId: duplicate.id }, { assignmentId: shared.id });
+          await assignmentRepo.delete({ id: duplicate.id });
+        }
+        shared.ownerCoupleId = couple.id;
+        await assignmentRepo.save(shared);
+      }
+      return { coupleId: couple.id, guestIds: [id, partnerId] };
+    });
+  }
+  @Delete(':id/couple') async unlinkCouple(@Param('id') id: string, @Headers('x-organizer-key') key?: string) {
+    if (!(await this.auth.authorizeOrganizer(key))) throw new UnauthorizedException();
+    const member = await this.db.repo(GuestCoupleMember).findOneBy({ guestId: id });
+    if (!member) return { ok: true };
+    if (await this.db.repo(RiddleAssignment).countBy({ targetCoupleId: member.coupleId })) throw new ConflictException('Спершу змініть або видаліть загадки, що використовують цю пару.');
+    await this.db.repo(RiddleAssignment).update({ ownerCoupleId: member.coupleId }, { ownerCoupleId: null });
+    await this.db.repo(GuestCouple).delete({ id: member.coupleId });
+    return { ok: true };
+  }
+  @Post(':id/assignment') async setAssignment(@Param('id') id: string, @Body() body: { riddleText?: string; targetKind?: 'PERSON' | 'COUPLE'; targetGuestIds?: string[]; targetCoupleId?: string }, @Headers('x-organizer-key') key?: string) {
+    if (!(await this.auth.authorizeOrganizer(key))) throw new UnauthorizedException();
+    if (!body?.riddleText?.trim() || body.riddleText.length > 1000 || !['PERSON', 'COUPLE'].includes(body.targetKind ?? '')) throw new BadRequestException('Перевірте текст загадки та тип цілі.');
+    const required = body.targetKind === 'COUPLE' ? 2 : 1;
+    let targetGuestIds: string[];
+    let targetCoupleId: string | null = null;
+    if (body.targetKind === 'COUPLE') {
+      if (!body.targetCoupleId) throw new BadRequestException('Виберіть створену пару як ціль загадки.');
+      const members = await this.db.repo(GuestCoupleMember).findBy({ coupleId: body.targetCoupleId });
+      if (members.length !== 2) throw new BadRequestException('Пару не знайдено або вона налаштована некоректно.');
+      targetGuestIds = members.map((member) => member.guestId);
+      targetCoupleId = body.targetCoupleId;
+    } else {
+      if (!Array.isArray(body.targetGuestIds) || body.targetGuestIds.length !== 1 || typeof body.targetGuestIds[0] !== 'string') throw new BadRequestException('Для однієї особи вкажіть рівно одного гостя.');
+      targetGuestIds = body.targetGuestIds;
+    }
+    if (targetGuestIds.length !== required || new Set(targetGuestIds).size !== required) throw new BadRequestException('Некоректна ціль загадки.');
+    const guestRepo = this.db.repo(Guest);
+    if ((await guestRepo.countBy({ id: In(targetGuestIds) })) !== required) throw new BadRequestException('Один чи кілька гостей не знайдені.');
     if (!(await guestRepo.exists({ where: { id } }))) throw new BadRequestException('Гостя не знайдено.');
-    if (body.targetGuestIds.includes(id)) throw new BadRequestException('Гість має шукати іншого гостя, а не себе.');
+    if (targetGuestIds.includes(id)) throw new BadRequestException('Гість має шукати іншого гостя, а не себе.');
     const repo = this.db.repo(RiddleAssignment);
-    await repo.upsert({ guestId: id, riddleText: body.riddleText.trim(), targetKind: body.targetKind as TargetKind, targetGuestIds: body.targetGuestIds, active: true }, ['guestId']);
-    const result = await repo.findOneByOrFail({ guestId: id });
-    return { id: result.id, guestId: result.guestId, riddleText: result.riddleText, targetKind: result.targetKind, targetGuestIds: result.targetGuestIds, active: result.active };
+    const membership = await this.db.repo(GuestCoupleMember).findOneBy({ guestId: id });
+    let result: RiddleAssignment;
+    if (membership) {
+      const shared = await repo.findOneBy({ ownerCoupleId: membership.coupleId });
+      if (shared) {
+        Object.assign(shared, { riddleText: body.riddleText.trim(), targetKind: body.targetKind as TargetKind, targetGuestIds, targetCoupleId, active: true });
+        result = await repo.save(shared);
+      } else {
+        result = await repo.save(repo.create({ guestId: id, ownerCoupleId: membership.coupleId, riddleText: body.riddleText.trim(), targetKind: body.targetKind as TargetKind, targetGuestIds, targetCoupleId, active: true }));
+      }
+    } else {
+      await repo.upsert({ guestId: id, ownerCoupleId: null, riddleText: body.riddleText.trim(), targetKind: body.targetKind as TargetKind, targetGuestIds, targetCoupleId, active: true }, ['guestId']);
+      result = await repo.findOneByOrFail({ guestId: id });
+    }
+    return { id: result.id, guestId: result.guestId, riddleText: result.riddleText, targetKind: result.targetKind, targetGuestIds: result.targetGuestIds, targetCoupleId: result.targetCoupleId, active: result.active };
   }
 }
