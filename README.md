@@ -28,6 +28,36 @@
 7. Завантажити локальні демо-гості та взаємні загадки: `npm run db:seed` (коди `DEMO-ALINA` і `DEMO-MAX`).
 8. Запустити API й сайт у двох терміналах: `npm run dev:api` та `npm run dev`.
 
+## Розгортання: Heroku API + GitHub Pages
+
+Поточні адреси: frontend `https://igordmitrow.github.io/familynight/`, API `https://family-night-84dc4fbd7a7a.herokuapp.com/api`. У production API встановлює cookie з `SameSite=None; Secure`, що дозволяє cross-site запити, але браузери з блокуванням сторонніх cookie все одно можуть не зберігати вхід. Для найбільш надійної роботи пізніше прив’яжіть власний домен до GitHub Pages і піддомен до Heroku.
+
+### Heroku
+
+1. Створіть Heroku app і під’єднайте цей GitHub-репозиторій. Кореневий `Procfile` запускає Nest API; для збірки Heroku потрібні Node.js 22.12+ та npm workspaces із кореневого `package.json`.
+2. Додайте PostgreSQL add-on. У Config Vars встановіть:
+   - `NODE_ENV=production`
+   - `DATABASE_URL` — зазвичай Heroku задає її автоматично через add-on
+   - `TYPEORM_SYNCHRONIZE=false`
+   - `WEB_ORIGIN=https://igordmitrow.github.io` — origin GitHub Pages (без `/familynight/`)
+   - `PUBLIC_SITE_URL=https://igordmitrow.github.io/familynight`
+   - `ORGANIZER_API_KEY` — довгий випадковий секрет
+   - `TELEGRAM_BOT_TOKEN` та `TELEGRAM_STORAGE_CHAT_ID` для завантаження фото
+3. Після першого релізу застосуйте міграції: `heroku run npm run db:migrate --workspace @family-night/api -a ІМʼЯ_HEROKU_APP`. Надалі запускайте міграції після кожного релізу зі змінами схеми. Не вмикайте `TYPEORM_SYNCHRONIZE` у production.
+4. Перевірте, що Heroku видав HTTPS для адреси `https://family-night-84dc4fbd7a7a.herokuapp.com/`.
+
+Heroku filesystem ефемерний: локальні фото й кеш можуть зникнути під час перезапуску. Для фото налаштуйте Telegram-зберігання й постійне сховище для кешу або S3-сумісне сховище перед реальним використанням.
+
+### GitHub Pages
+
+Workflow `.github/workflows/deploy-pages.yml` збирає лише Vite frontend і публікує його на GitHub Pages після push у `main`. Він налаштований для project URL `/familynight/`, включно зі статичними файлами, службовими маршрутами та PWA.
+
+1. У GitHub для репозиторію відкрийте **Settings → Pages** і встановіть **Build and deployment → Source: GitHub Actions**.
+2. Переконайтеся, що frontend та API доступні через HTTPS і `WEB_ORIGIN` точно дорівнює `https://igordmitrow.github.io`. GitHub Actions сам запустить публікацію після push у `main`.
+3. За потреби задайте змінну Actions `VITE_TRAILER_URL` із URL відео.
+
+Workflow вже вказує адресу Heroku API `https://family-night-84dc4fbd7a7a.herokuapp.com/api`. Якщо адреси зміняться, оновіть `WEB_ORIGIN`, `PUBLIC_SITE_URL` у Heroku та `VITE_API_URL` і `VITE_BASE_PATH` у workflow, а потім зробіть новий deploy.
+
 Вхід за кодом уже перевіряється API. Код у базі зберігається як SHA-256 хеш; сесія — як випадковий токен у HttpOnly cookie (14 днів). Перевипуск коду повертає новий код один раз і відкликає активні сесії гостя. На один IP дозволено до 300 спроб входу на хвилину, щоб група гостей за спільною мережею не блокувала одне одного; загальний API ліміт — 1000 запитів на хвилину. Лічильники Nest throttler зараз зберігаються в пам’яті процесу. Фото можна завантажити після входу, але в галереї вони з’являються лише зі статусом `APPROVED`; нові фото потребують налаштованого Telegram-бота й приватного каналу.
 
 ## Гостьові API та підготовка вечора

@@ -13,7 +13,7 @@ const digest = (value: string) => createHash('sha256').update(value).digest('hex
 @Injectable()
 export class GuestAuthService {
   constructor(private readonly db: DatabaseService) {}
-  private cookieOptions() { return { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax' as const, path: '/', maxAge: SESSION_DAYS * 24 * 60 * 60 * 1000 }; }
+  private cookieOptions() { const secure = process.env.NODE_ENV === 'production'; return { httpOnly: true, secure, sameSite: secure ? 'none' as const : 'lax' as const, path: '/', maxAge: SESSION_DAYS * 24 * 60 * 60 * 1000 }; }
 
   async login(code: string, response: Response) {
     const normalized = code.trim().toUpperCase();
@@ -53,7 +53,8 @@ export class GuestAuthService {
   async logout(request: Request, response: Response) {
     const token = this.readCookie(request, COOKIE);
     if (token) await this.db.repo(GuestSession).update({ tokenHash: digest(token), revokedAt: IsNull() }, { revokedAt: new Date() });
-    response.clearCookie(COOKIE, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/' });
+    const secure = process.env.NODE_ENV === 'production';
+    response.clearCookie(COOKIE, { httpOnly: true, secure, sameSite: secure ? 'none' : 'lax', path: '/' });
     return { ok: true };
   }
   private readCookie(request: Request, name: string): string | null {

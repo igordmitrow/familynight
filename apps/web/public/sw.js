@@ -1,5 +1,7 @@
-const CACHE_NAME = 'family-night-shell-v3';
-const APP_SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png'];
+const CACHE_NAME = 'family-night-shell-v5';
+const APP_BASE = new URL('.', self.registration.scope);
+const appUrl = (path = '') => new URL(path.replace(/^\/+/, ''), APP_BASE).href;
+const APP_SHELL = ['', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'logo-generation.png'].map(appUrl);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -25,9 +27,9 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request).then((response) => {
-        if (response.ok) void caches.open(CACHE_NAME).then((cache) => cache.put('/', response.clone()));
+        if (response.ok) void caches.open(CACHE_NAME).then((cache) => cache.put(request, response.clone()));
         return response;
-      }).catch(async () => (await caches.match(request)) || (await caches.match('/'))),
+      }).catch(async () => (await caches.match(request)) || (await caches.match(appUrl()))),
     );
     return;
   }
@@ -43,19 +45,19 @@ self.addEventListener('fetch', (event) => {
 });
 
 self.addEventListener('push', (event) => {
-  let data = { title: 'Сімейний вечір', body: 'Є оновлення у гостьовому кабінеті.', url: '/' };
+  let data = { title: 'Сімейний вечір', body: 'Є оновлення у гостьовому кабінеті.', url: '' };
   try { data = { ...data, ...event.data.json() }; } catch {}
   event.waitUntil(self.registration.showNotification(data.title, {
     body: data.body,
-    icon: '/icon-192.png',
-    badge: '/icon-192.png',
-    data: { url: data.url || '/' },
+    icon: appUrl('icon-192.png'),
+    badge: appUrl('icon-192.png'),
+    data: { url: appUrl(data.url || '') },
   }));
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const target = new URL(event.notification.data?.url || '/', self.location.origin).href;
+  const target = new URL(event.notification.data?.url || appUrl(), self.location.origin).href;
   event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
     const client = clients.find((item) => new URL(item.url).origin === self.location.origin);
     return client ? client.navigate(target).then(() => client.focus()) : self.clients.openWindow(target);

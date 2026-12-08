@@ -119,6 +119,8 @@ type StaffReservation = {
   guest: { displayName: string };
 };
 const API = import.meta.env.VITE_API_URL ?? "http://localhost:3000/api";
+const APP_BASE = import.meta.env.BASE_URL;
+const appPath = (path = "") => `${APP_BASE}${path}`;
 const TRAILER_URL = import.meta.env.VITE_TRAILER_URL ?? "";
 const allergenInfo = (allergens: string[] | null) => allergens?.length
   ? `Алергени: ${allergens.join(", ")}. Точний склад уточнюйте у персоналу.`
@@ -574,10 +576,8 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
   return (
     <main className="staff-page">
       <header className="staff-header">
-        <a className="wordmark" href="/">
-          <span className="mark">
-            <Heart size={16} fill="currentColor" />
-          </span>
+        <a className="wordmark" href={appPath()}>
+          <span className="mark"><img src={appPath("logo-generation.png")} alt="" /></span>
           <span>
             сімейний
             <br />
@@ -585,9 +585,9 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
           </span>
         </a>
         <nav className="staff-role-nav">
-          <a href="/kitchen">Кухня</a>
-          <a href="/waiter">Офіціанти</a>
-          <a href="/?staff">Організатор</a>
+          <a href={appPath("kitchen")}>Кухня</a>
+          <a href={appPath("waiter")}>Офіціанти</a>
+          <a href={`${appPath()}?staff`}>Організатор</a>
         </nav>
         <span>{title.toUpperCase()}</span>
       </header>
@@ -898,10 +898,8 @@ function QROrderPage({ token }: { token: string }) {
   return (
     <main className="qr-page">
       <header className="qr-header">
-        <a className="wordmark" href="/">
-          <span className="mark">
-            <Heart size={16} fill="currentColor" />
-          </span>
+        <a className="wordmark" href={appPath()}>
+          <span className="mark"><img src={appPath("logo-generation.png")} alt="" /></span>
           <span>
             сімейний
             <br />
@@ -920,7 +918,7 @@ function QROrderPage({ token }: { token: string }) {
             <button className="button button-dark" onClick={() => setDataRetry((value) => value + 1)}>
               Спробувати ще раз <ArrowRight size={15} />
             </button>
-            <a href="/">На головну</a>
+            <a href={appPath()}>На головну</a>
           </div>
         ) : confirmed ? (
           <section className="qr-success">
@@ -940,10 +938,10 @@ function QROrderPage({ token }: { token: string }) {
             <div className="qr-table-chip">
               {table.label} · {table.zone}
             </div>
-            <a className="qr-back" href="/?orders">
+            <a className="qr-back" href={`${appPath()}?orders`}>
               Переглянути мої замовлення
             </a>
-            <a className="qr-back" href="/">
+            <a className="qr-back" href={appPath()}>
               Повернутись на сайт <ArrowRight size={16} />
             </a>
           </section>
@@ -1068,9 +1066,9 @@ function QROrderPage({ token }: { token: string }) {
 function App() {
   const qrToken = new URLSearchParams(window.location.search).get("table");
   const staffMode =
-    window.location.pathname === "/kitchen"
+    window.location.pathname === `${APP_BASE}kitchen`
       ? "kitchen"
-      : window.location.pathname === "/waiter"
+      : window.location.pathname === `${APP_BASE}waiter`
         ? "waiter"
         : new URLSearchParams(window.location.search).has("staff")
           ? "organizer"
@@ -1592,9 +1590,7 @@ function App() {
               }}
               aria-label="Відкрити трейлер-запрошення"
             >
-              <span className="mark">
-                <Heart size={17} fill="currentColor" />
-              </span>
+              <span className="mark"><img src={appPath("logo-generation.png")} alt="" /></span>
               <span>
                 сімейний
                 <br />
@@ -1637,12 +1633,12 @@ function App() {
                   <span className="eyebrow-dot" /> РОДИННА ЗУСТРІЧ · 2026
                 </div>
                 <h1>
-                  У кожної родини
-                  <br />є <em>своя</em> історія.
+                  <em>Сила</em> поколінь
+                  <br />у гармонії.
                 </h1>
                 <p className="hero-lede">
-                  Наша — про людей, які знаходять одне одного знову. Цього
-                  вечора продовжимо її разом.
+                  Вечір про те, як різні покоління в Бетелі підтримують одне
+                  одного, діляться досвідом і творять спільну історію.
                 </p>
                 <div className="hero-actions">
                   <button
@@ -1675,8 +1671,8 @@ function App() {
                 <div className="image-wash" />
                 <div className="sun-disc" />
                 <div className="hero-stamp">
-                  <span>зустрічаємось,</span>
-                  <em>щоб бути ближче</em>
+                  <span>СИЛА</span>
+                  <em>поколінь</em>
                   <Heart size={15} />
                 </div>
                 <div className="photo-caption">
@@ -1807,9 +1803,7 @@ function App() {
           </main>
           <footer className="footer">
             <a className="wordmark" href="#top">
-              <span className="mark">
-                <Heart size={16} fill="currentColor" />
-              </span>
+              <span className="mark"><img src={appPath("logo-generation.png")} alt="" /></span>
               <span>
                 сімейний
                 <br />
@@ -1831,9 +1825,7 @@ function App() {
                 returnHome();
               }}
             >
-              <span className="mark">
-                <Heart size={16} fill="currentColor" />
-              </span>
+              <span className="mark"><img src={appPath("logo-generation.png")} alt="" /></span>
               <span>
                 сімейний
                 <br />
@@ -2004,11 +1996,11 @@ function App() {
                         <div className="portrait-halo" />
                         {profile?.assignment?.targetKind === "COUPLE" ? (
                           <div className="portrait-pair" aria-hidden="true">
-                            <img src="/couple-portrait-with-frame-svgrepo-com.svg" alt="" />
+                            <img src={appPath("couple-portrait-with-frame-svgrepo-com.svg")} alt="" />
                           </div>
                         ) : (
                           <div className="portrait-single" aria-hidden="true">
-                            <img src="/bust-in-silhouette-svgrepo-com.svg" alt="" />
+                            <img src={appPath("bust-in-silhouette-svgrepo-com.svg")} alt="" />
                           </div>
                         )}
                         <span className="portrait-label">
