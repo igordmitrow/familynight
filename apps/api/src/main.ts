@@ -7,7 +7,8 @@ import { AppModule } from './module.js';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   app.setGlobalPrefix('api');
-  app.enableCors({ origin: process.env.WEB_ORIGIN ?? 'http://localhost:5173', credentials: true });
+  const webOrigin = process.env.WEB_ORIGIN?.replace(/\/+$/, '') ?? 'http://localhost:5173';
+  app.enableCors({ origin: webOrigin, credentials: true });
   await app.listen(process.env.PORT ?? 3000);
 }
 bootstrap();
