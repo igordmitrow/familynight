@@ -3,8 +3,9 @@ dotenv.config({ path: process.env.ENV_FILE ?? '../../.env' });
 import { createHash } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { CafeHours, CafeTable, DiningTable, ENTITIES, Guest, MenuItem, RiddleAssignment, ScheduleItem, TargetKind, VenueMap } from './entities.js';
+import { postgresSsl } from './postgres-ssl.js';
 
-const source = new DataSource({ type: 'postgres', url: process.env.DATABASE_URL?.replace(/\?schema=public$/, ''), entities: ENTITIES, synchronize: false });
+const source = new DataSource({ type: 'postgres', url: process.env.DATABASE_URL?.replace(/\?schema=public$/, ''), ssl: postgresSsl(), entities: ENTITIES, synchronize: false });
 const hash = (code: string) => createHash('sha256').update(code).digest('hex');
 
 async function upsertGuest(displayName: string, code: string) {

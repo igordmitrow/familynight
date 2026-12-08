@@ -3,10 +3,12 @@ dotenv.config({ path: process.env.ENV_FILE ?? '../../.env' });
 import 'reflect-metadata';
 import { DataSource } from 'typeorm';
 import { ENTITIES } from './entities.js';
+import { postgresSsl } from './postgres-ssl.js';
 
 const dataSource = new DataSource({
   type: 'postgres',
   url: process.env.DATABASE_URL?.replace(/\?schema=public$/, ''),
+  ssl: postgresSsl(),
   entities: ENTITIES,
   synchronize: true,
 });
