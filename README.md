@@ -30,7 +30,7 @@
 
 ## Розгортання: Heroku API + GitHub Pages
 
-Поточні адреси: frontend `https://igordmitrow.github.io/familynight/`, API `https://family-night-84dc4fbd7a7a.herokuapp.com/api`. У production API встановлює cookie з `SameSite=None; Secure`, що дозволяє cross-site запити, але браузери з блокуванням сторонніх cookie все одно можуть не зберігати вхід. Для найбільш надійної роботи пізніше прив’яжіть власний домен до GitHub Pages і піддомен до Heroku.
+Поточні адреси: frontend `https://familynight2027.com/`, API `https://api.familynight2027.com/api`. У production API встановлює cookie з `SameSite=None; Secure`; обидва домени належать до одного сайту, що дає браузеру змогу обробляти сесійну cookie разом із запитами до API.
 
 ### Heroku
 
@@ -39,24 +39,25 @@
    - `NODE_ENV=production`
    - `DATABASE_URL` — зазвичай Heroku задає її автоматично через add-on
    - `TYPEORM_SYNCHRONIZE=false`
-   - `WEB_ORIGIN=https://igordmitrow.github.io` — origin GitHub Pages (без `/familynight/`)
-   - `PUBLIC_SITE_URL=https://igordmitrow.github.io/familynight`
+   - `WEB_ORIGIN=https://familynight2027.com` — origin frontend без кінцевого `/`
+   - `PUBLIC_SITE_URL=https://familynight2027.com`
    - `ORGANIZER_API_KEY` — довгий випадковий секрет
    - `TELEGRAM_BOT_TOKEN` та `TELEGRAM_STORAGE_CHAT_ID` для завантаження фото
-3. Після першого релізу застосуйте міграції: `heroku run npm run db:migrate --workspace @family-night/api -a ІМʼЯ_HEROKU_APP`. Надалі запускайте міграції після кожного релізу зі змінами схеми. Не вмикайте `TYPEORM_SYNCHRONIZE` у production.
-4. Перевірте, що Heroku видав HTTPS для адреси `https://family-night-84dc4fbd7a7a.herokuapp.com/`.
+3. Для нової порожньої БД одноразово створіть базову схему командою `heroku run npm run db:sync --workspace @family-night/api -a family-night`. Вона створює таблиці за TypeORM entities і не додає демо-даних; `db:seed` запускайте окремо, лише якщо потрібні тестові записи. Поточні файли в `src/migrations` — інкрементальні й очікують наявну базову схему, тому `db:migrate` не може ініціалізувати чисту БД. Після початкової синхронізації не запускайте `db:sync` повторно для production; перед подальшими змінами схеми створюйте контрольовані міграції.
+4. Додайте `api.familynight2027.com` як custom domain Heroku, налаштуйте DNS CNAME за ціллю, яку покаже Heroku, і перевірте HTTPS на `https://api.familynight2027.com/`.
 
 Heroku filesystem ефемерний: локальні фото й кеш можуть зникнути під час перезапуску. Для фото налаштуйте Telegram-зберігання й постійне сховище для кешу або S3-сумісне сховище перед реальним використанням.
 
 ### GitHub Pages
 
-Workflow `.github/workflows/deploy-pages.yml` збирає лише Vite frontend і публікує його на GitHub Pages після push у `main`. Він налаштований для project URL `/familynight/`, включно зі статичними файлами, службовими маршрутами та PWA.
+Workflow `.github/workflows/deploy-pages.yml` збирає лише Vite frontend і публікує його на GitHub Pages після push у `main`. Він збирає сайт для кореня домену та додає файл `CNAME`.
 
-1. У GitHub для репозиторію відкрийте **Settings → Pages** і встановіть **Build and deployment → Source: GitHub Actions**.
-2. Переконайтеся, що frontend та API доступні через HTTPS і `WEB_ORIGIN` точно дорівнює `https://igordmitrow.github.io`. GitHub Actions сам запустить публікацію після push у `main`.
-3. За потреби задайте змінну Actions `VITE_TRAILER_URL` із URL відео.
+1. У DNS налаштуйте домен `familynight2027.com` для GitHub Pages згідно з поточними інструкціями GitHub Pages.
+2. У GitHub для репозиторію відкрийте **Settings → Pages**, встановіть **Build and deployment → Source: GitHub Actions** і вкажіть custom domain `familynight2027.com`.
+3. Переконайтеся, що frontend та API доступні через HTTPS і `WEB_ORIGIN` точно дорівнює `https://familynight2027.com`. GitHub Actions розгорне сайт після push у `main`.
+4. За потреби задайте змінну Actions `VITE_TRAILER_URL` із URL відео.
 
-Workflow вже вказує адресу Heroku API `https://family-night-84dc4fbd7a7a.herokuapp.com/api`. Якщо адреси зміняться, оновіть `WEB_ORIGIN`, `PUBLIC_SITE_URL` у Heroku та `VITE_API_URL` і `VITE_BASE_PATH` у workflow, а потім зробіть новий deploy.
+Workflow використовує API `https://api.familynight2027.com/api` і кореневий шлях `/`. Якщо адреси зміняться, оновіть `WEB_ORIGIN`, `PUBLIC_SITE_URL` у Heroku та `VITE_API_URL` у workflow, а потім зробіть новий deploy.
 
 Вхід за кодом уже перевіряється API. Код у базі зберігається як SHA-256 хеш; сесія — як випадковий токен у HttpOnly cookie (14 днів). Перевипуск коду повертає новий код один раз і відкликає активні сесії гостя. На один IP дозволено до 300 спроб входу на хвилину, щоб група гостей за спільною мережею не блокувала одне одного; загальний API ліміт — 1000 запитів на хвилину. Лічильники Nest throttler зараз зберігаються в пам’яті процесу. Фото можна завантажити після входу, але в галереї вони з’являються лише зі статусом `APPROVED`; нові фото потребують налаштованого Telegram-бота й приватного каналу.
 

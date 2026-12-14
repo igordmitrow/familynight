@@ -1,10 +1,10 @@
-import { BadRequestException, Body, ConflictException, Controller, Delete, Get, Headers, HttpCode, HttpStatus, Param, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, Headers, HttpCode, HttpStatus, Param, Patch, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { Request, Response } from 'express';
-import { In } from 'typeorm';
+import { In, IsNull } from 'typeorm';
 import { GuestAuthService } from './guest-auth.service.js';
 import { DatabaseService } from './database.service.js';
-import { Guest, GuestCouple, GuestCoupleMember, PhotoSubmission, RiddleAssignment, TargetKind } from './entities.js';
+import { Guest, GuestCouple, GuestCoupleMember, GuestSession, PhotoSubmission, RiddleAssignment, TargetKind } from './entities.js';
 import { guestCouples } from './couples.js';
 
 @Controller()
@@ -16,10 +16,10 @@ export class HealthController {
 @Controller('auth')
 export class GuestAuthController {
   constructor(private readonly auth: GuestAuthService) {}
-  @Post('guest/code') @HttpCode(HttpStatus.OK) @Throttle({ default: { limit: 300, ttl: 60_000 } })
-  login(@Body() body: { code?: string }, @Res({ passthrough: true }) response: Response) {
-    if (typeof body?.code !== 'string') throw new UnauthorizedException('Введіть код із запрошення.');
-    return this.auth.login(body.code, response);
+  @Post('guest/login') @HttpCode(HttpStatus.OK) @Throttle({ default: { limit: 300, ttl: 60_000 } })
+  login(@Body() body: { login?: string }, @Res({ passthrough: true }) response: Response) {
+    if (typeof body?.login !== 'string') throw new UnauthorizedException('Введіть логін.');
+    return this.auth.login(body.login, response);
   }
   @Get('guest/me') async me(@Req() request: Request) { return this.auth.profile(await this.auth.guestIdFromRequest(request)); }
   @Post('guest/logout') @HttpCode(HttpStatus.OK) logout(@Req() request: Request, @Res({ passthrough: true }) response: Response) { return this.auth.logout(request, response); }
@@ -30,7 +30,7 @@ export class GuestCodeAdminController {
   constructor(private readonly auth: GuestAuthService, private readonly db: DatabaseService) {}
   @Get() async list(@Headers('x-organizer-key') key?: string) {
     if (!(await this.auth.authorizeOrganizer(key))) throw new UnauthorizedException();
-    const guests = await this.db.repo(Guest).find({ select: { id: true, displayName: true, familyName: true, codeVersion: true, codeActive: true, createdAt: true }, relations: { assignment: true }, order: { displayName: 'ASC' } });
+    const guests = await this.db.repo(Guest).find({ select: { id: true, login: true, displayName: true, familyName: true, codeActive: true, createdAt: true }, relations: { assignment: true }, order: { displayName: 'ASC', familyName: 'ASC' } });
     const guestsById = new Map(guests.map((guest) => [guest.id, guest]));
     const couples = await guestCouples(this.db);
     const coupleByGuest = new Map<string, (typeof couples)[number]>();
@@ -41,16 +41,38 @@ export class GuestCodeAdminController {
     return guests.map(({ assignment, ...guest }) => {
       const couple = coupleByGuest.get(guest.id);
       const partnerId = couple ? couple.firstGuestId === guest.id ? couple.secondGuestId : couple.firstGuestId : null;
-      return { ...guest, couple: couple && partnerId ? { id: couple.coupleId, partnerGuestId: partnerId, partnerDisplayName: guestsById.get(partnerId)?.displayName ?? null } : null, assignment: assignment ? { id: assignment.id, active: assignment.active, targetKind: assignment.targetKind, targetCoupleId: assignment.targetCoupleId } : null };
+      return { ...guest, firstName: guest.displayName, active: guest.codeActive, couple: couple && partnerId ? { id: couple.coupleId, partnerGuestId: partnerId, partnerDisplayName: guestsById.get(partnerId)?.displayName ?? null } : null, assignment: assignment ? { id: assignment.id, active: assignment.active, targetKind: assignment.targetKind, targetCoupleId: assignment.targetCoupleId } : null };
     });
   }
-  @Post() async create(@Body() body: { displayName?: string; familyName?: string }, @Headers('x-organizer-key') key?: string) {
+  @Post() async create(@Body() body: { login?: string; firstName?: string; familyName?: string }, @Headers('x-organizer-key') key?: string) {
     if (!(await this.auth.authorizeOrganizer(key))) throw new UnauthorizedException();
-    if (!body?.displayName?.trim() || body.displayName.trim().length > 100) throw new BadRequestException('Вкажіть ім’я гостя (до 100 символів).');
-    return this.auth.createGuest(body.displayName, body.familyName);
+    const login = body?.login?.trim().toLowerCase();
+    const firstName = body?.firstName?.trim();
+    const familyName = body?.familyName?.trim();
+    if (!login || !/^[a-z0-9._-]{3,40}$/.test(login) || !firstName || firstName.length > 100 || !familyName || familyName.length > 100) throw new BadRequestException('Вкажіть логін (3–40 латинських літер, цифр, крапок, дефісів або підкреслень), ім’я та прізвище.');
+    return this.auth.createGuest(login, firstName, familyName);
   }
-  @Post(':id/rotate-code') async rotate(@Param('id') id: string, @Headers('x-organizer-key') key?: string) { if (!(await this.auth.authorizeOrganizer(key))) throw new UnauthorizedException(); return this.auth.rotateCode(id); }
-  @Post(':id/revoke-code') async revoke(@Param('id') id: string, @Headers('x-organizer-key') key?: string) { if (!(await this.auth.authorizeOrganizer(key))) throw new UnauthorizedException(); return this.auth.revokeCode(id); }
+  @Patch(':id') async edit(@Param('id') id: string, @Body() body: { login?: string; firstName?: string; familyName?: string; active?: boolean }, @Headers('x-organizer-key') key?: string) {
+    if (!(await this.auth.authorizeOrganizer(key))) throw new UnauthorizedException();
+    const repo = this.db.repo(Guest);
+    const guest = await repo.findOneBy({ id });
+    if (!guest) throw new BadRequestException('Користувача не знайдено.');
+    if (body?.login !== undefined) {
+      const login = body.login.trim().toLowerCase();
+      if (!/^[a-z0-9._-]{3,40}$/.test(login)) throw new BadRequestException('Перевірте логін.');
+      const duplicate = await repo.findOneBy({ login });
+      if (duplicate && duplicate.id !== id) throw new ConflictException('Такий логін уже використовується.');
+      guest.login = login;
+    }
+    if (body?.firstName !== undefined) { if (!body.firstName.trim() || body.firstName.trim().length > 100) throw new BadRequestException('Перевірте ім’я.'); guest.displayName = body.firstName.trim(); }
+    if (body?.familyName !== undefined) { if (!body.familyName.trim() || body.familyName.trim().length > 100) throw new BadRequestException('Перевірте прізвище.'); guest.familyName = body.familyName.trim(); }
+    if (body?.active !== undefined) {
+      guest.codeActive = body.active;
+      if (!body.active) await this.db.repo(GuestSession).update({ guestId: id, revokedAt: IsNull() }, { revokedAt: new Date() });
+    }
+    await repo.save(guest);
+    return { id: guest.id, login: guest.login, firstName: guest.displayName, familyName: guest.familyName, active: guest.codeActive };
+  }
   @Post(':id/couple') async linkCouple(@Param('id') id: string, @Body() body: { partnerGuestId?: string }, @Headers('x-organizer-key') key?: string) {
     if (!(await this.auth.authorizeOrganizer(key))) throw new UnauthorizedException();
     const partnerId = body?.partnerGuestId;

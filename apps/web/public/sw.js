@@ -1,4 +1,4 @@
-const CACHE_NAME = 'family-night-shell-v5';
+const CACHE_NAME = 'family-night-shell-v6';
 const APP_BASE = new URL('.', self.registration.scope);
 const appUrl = (path = '') => new URL(path.replace(/^\/+/, ''), APP_BASE).href;
 const APP_SHELL = ['', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'logo-generation.png'].map(appUrl);

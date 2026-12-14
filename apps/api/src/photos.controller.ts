@@ -5,7 +5,7 @@ import { memoryStorage } from 'multer';
 import { In } from 'typeorm';
 import { GuestAuthService } from './guest-auth.service.js';
 import { DatabaseService } from './database.service.js';
-import { PhotoStatus, PhotoSubmission } from './entities.js';
+import { Guest, PhotoLike, PhotoStatus, PhotoSubmission } from './entities.js';
 import { ImageStoreService } from './image-store.service.js';
 import { PushService } from './push.controller.js';
 import { assignmentForGuest, guestCoupleMap } from './couples.js';
@@ -27,27 +27,70 @@ export class PhotosController {
   async upload(@Req() request: Request, @UploadedFile() file?: Express.Multer.File) {
     const guestId = await this.auth.guestIdFromRequest(request);
     const partnerId = (await guestCoupleMap(this.db)).get(guestId);
-    const previous = await this.db.repo(PhotoSubmission).findOne({ where: { guestId: In(partnerId ? [guestId, partnerId] : [guestId]) }, order: { submittedAt: 'DESC' } });
-    if (previous?.status === PhotoStatus.APPROVED) throw new ConflictException('Ваше фото вже схвалено — дякуємо! Повторне завантаження недоступне.');
+    const uploaderIds = partnerId ? [guestId, partnerId] : [guestId];
+    const photoRepo = this.db.repo(PhotoSubmission);
+    const [previous, riddleSolved] = await Promise.all([
+      photoRepo.findOne({ where: { guestId: In(uploaderIds) }, order: { submittedAt: 'DESC' } }),
+      photoRepo.exists({ where: { guestId: In(uploaderIds), status: PhotoStatus.APPROVED } }),
+    ]);
     if (previous?.status === PhotoStatus.PENDING) throw new ConflictException('Фото вже очікує на перевірку. Ми повідомимо, коли організатор його перегляне.');
     if (!file) throw new BadRequestException('Додайте фото у форматі JPG, PNG або WebP (до 15 МБ).');
     const detected = detectImage(file.buffer); if (!detected || detected.mime !== file.mimetype) throw new BadRequestException('Файл не відповідає формату зображення.');
-    const assignment = await assignmentForGuest(this.db, guestId);
-    if (!assignment) throw new BadRequestException('Для вашого профілю ще не призначили загадку.');
+    const assignment = riddleSolved ? null : await assignmentForGuest(this.db, guestId);
+    if (!riddleSolved && !assignment) throw new BadRequestException('Для вашого профілю ще не призначили загадку.');
     const objectKey = await this.imageStore.storeImage(file.buffer, detected.mime);
-    const repo = this.db.repo(PhotoSubmission); const submission = await repo.save(repo.create({ guestId, assignmentId: assignment.id, objectKey, caption: null, status: PhotoStatus.PENDING, reviewedAt: null }));
-    return { id: submission.id, status: submission.status, submittedAt: submission.submittedAt };
+    const status = riddleSolved ? PhotoStatus.APPROVED : PhotoStatus.PENDING;
+    const submission = await photoRepo.save(photoRepo.create({ guestId, assignmentId: assignment?.id ?? null, objectKey, caption: null, status, reviewedAt: riddleSolved ? new Date() : null }));
+    return { id: submission.id, status: submission.status, submittedAt: submission.submittedAt, addedToGallery: riddleSolved };
   }
   @Get('mine') async mySubmission(@Req() request: Request) {
     const guestId = await this.auth.guestIdFromRequest(request);
     const partnerId = (await guestCoupleMap(this.db)).get(guestId);
-    const photo = await this.db.repo(PhotoSubmission).findOne({ where: { guestId: In(partnerId ? [guestId, partnerId] : [guestId]) }, order: { submittedAt: 'DESC' }, select: { id: true, status: true, submittedAt: true, reviewedAt: true } });
-    return photo ?? { status: 'NONE', submittedAt: null, reviewedAt: null };
+    const guestIds = partnerId ? [guestId, partnerId] : [guestId];
+    const [photo, hasSolved] = await Promise.all([
+      this.db.repo(PhotoSubmission).findOne({ where: { guestId: In(guestIds) }, order: { submittedAt: 'DESC' }, select: { id: true, status: true, submittedAt: true, reviewedAt: true } }),
+      this.db.repo(PhotoSubmission).exists({ where: { guestId: In(guestIds), status: PhotoStatus.APPROVED } }),
+    ]);
+    return photo ? { ...photo, hasSolved } : { status: 'NONE', submittedAt: null, reviewedAt: null, hasSolved: false };
   }
   @Get() async gallery(@Req() request: Request) {
-    await this.auth.guestIdFromRequest(request);
+    const guestId = await this.auth.guestIdFromRequest(request);
     const records = await this.db.repo(PhotoSubmission).find({ where: { status: PhotoStatus.APPROVED }, order: { submittedAt: 'DESC' }, relations: { assignment: true, guest: true } });
-    return records.map((p) => ({ id: p.id, caption: p.caption, submittedAt: p.submittedAt, assignment: { riddleText: p.assignment.riddleText }, guest: { displayName: p.guest.displayName } }));
+    const photoIds = records.map((photo) => photo.id);
+    const likeCounts = photoIds.length
+      ? await this.db.repo(PhotoLike).createQueryBuilder('like').select('like.photoId', 'photoId').addSelect('COUNT(*)', 'count').where('like.photoId IN (:...photoIds)', { photoIds }).groupBy('like.photoId').getRawMany<{ photoId: string; count: string }>()
+      : [];
+    const likesByPhoto = new Map(likeCounts.map((row) => [row.photoId, Number(row.count)]));
+    const likedByMe = new Set(photoIds.length
+      ? (await this.db.repo(PhotoLike).find({ where: { guestId, photoId: In(photoIds) }, select: { photoId: true } })).map((like) => like.photoId)
+      : []);
+    const targetIds = [...new Set(records.flatMap((photo) => photo.assignment?.targetGuestIds ?? []))];
+    const targets = targetIds.length
+      ? await this.db.repo(Guest).find({ where: { id: In(targetIds) }, select: { id: true, displayName: true } })
+      : [];
+    const namesById = new Map(targets.map((target) => [target.id, target.displayName]));
+    return records.map((p) => ({
+      id: p.id,
+      caption: p.caption,
+      submittedAt: p.submittedAt,
+      likeCount: likesByPhoto.get(p.id) ?? 0,
+      likedByMe: likedByMe.has(p.id),
+      assignment: p.assignment ? {
+        riddleText: p.assignment.riddleText,
+        targetNames: (p.assignment.targetGuestIds ?? []).map((id) => namesById.get(id)).filter((name): name is string => Boolean(name)),
+      } : null,
+      guest: { displayName: p.guest.displayName },
+    }));
+  }
+  @Post(':id/like') async toggleLike(@Param('id') id: string, @Req() request: Request) {
+    const guestId = await this.auth.guestIdFromRequest(request);
+    const photo = await this.db.repo(PhotoSubmission).findOneBy({ id, status: PhotoStatus.APPROVED });
+    if (!photo) throw new NotFoundException('Фото не знайдено.');
+    const likes = this.db.repo(PhotoLike);
+    const existing = await likes.findOneBy({ photoId: id, guestId });
+    if (existing) await likes.delete(existing.id);
+    else await likes.save(likes.create({ photoId: id, guestId }));
+    return { likedByMe: !existing, likeCount: await likes.countBy({ photoId: id }) };
   }
   @Get(':id/file') async file(@Param('id') id: string, @Req() request: Request, @Res() response: Response) {
     await this.auth.guestIdFromRequest(request);
@@ -65,7 +108,20 @@ export class PhotoModerationController {
   @Get() async pending(@Headers('x-organizer-key') key?: string) {
     if (!(await this.auth.authorizeOrganizer(key))) throw new UnauthorizedException();
     const records = await this.db.repo(PhotoSubmission).find({ where: { status: PhotoStatus.PENDING }, order: { submittedAt: 'ASC' }, relations: { guest: true, assignment: true } });
-    return records.map((p) => ({ ...p, guest: { id: p.guest.id, displayName: p.guest.displayName }, assignment: { riddleText: p.assignment.riddleText, targetKind: p.assignment.targetKind } }));
+    const targetIds = [...new Set(records.flatMap((photo) => photo.assignment?.targetGuestIds ?? []))];
+    const targets = targetIds.length
+      ? await this.db.repo(Guest).find({ where: { id: In(targetIds) }, select: { id: true, displayName: true } })
+      : [];
+    const namesById = new Map(targets.map((target) => [target.id, target.displayName]));
+    return records.map((p) => ({
+      ...p,
+      guest: { id: p.guest.id, displayName: p.guest.displayName },
+      assignment: p.assignment ? {
+        riddleText: p.assignment.riddleText,
+        targetKind: p.assignment.targetKind,
+        targetNames: (p.assignment.targetGuestIds ?? []).map((id) => namesById.get(id)).filter((name): name is string => Boolean(name)),
+      } : null,
+    }));
   }
   @Get(':id/file') async reviewFile(@Param('id') id: string, @Headers('x-organizer-key') key: string | undefined, @Res() response: Response) {
     if (!(await this.auth.authorizeOrganizer(key))) throw new UnauthorizedException();

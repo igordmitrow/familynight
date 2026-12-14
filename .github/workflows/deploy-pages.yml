@@ -27,9 +27,9 @@ jobs:
       - name: Build frontend
         run: npm run build --workspace @family-night/web
         env:
-          VITE_API_URL: https://family-night-84dc4fbd7a7a.herokuapp.com/api
+          VITE_API_URL: https://api.familynight2027.com/api
           VITE_TRAILER_URL: ${{ vars.VITE_TRAILER_URL }}
-          VITE_BASE_PATH: /familynight/
+          VITE_BASE_PATH: /
       - name: Keep deep links working on Pages
         run: cp apps/web/dist/index.html apps/web/dist/404.html
       - uses: actions/upload-pages-artifact@v4

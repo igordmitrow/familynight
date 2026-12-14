@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   ArrowUpRight,
   CalendarDays,
   Camera,
@@ -32,6 +33,9 @@ type Tab =
   | "orders";
 type GuestProfile = {
   id: string;
+  login: string;
+  firstName: string;
+  familyName: string | null;
   displayName: string;
   assignment: {
     id: string;
@@ -43,8 +47,10 @@ type GalleryPhoto = {
   id: string;
   caption: string | null;
   submittedAt: string;
-  assignment: { riddleText: string };
+  assignment: { riddleText: string; targetNames: string[] } | null;
   guest: { displayName: string };
+  likeCount: number;
+  likedByMe: boolean;
   fileUrl?: string;
 };
 type PhotoReviewStatus = "NONE" | "PENDING" | "APPROVED" | "REJECTED";
@@ -54,6 +60,12 @@ type ApiMenuItem = {
   description: string | null;
   category: string;
   allergens: string[] | null;
+  available?: boolean;
+  priceCents?: number;
+  location?: "GUEST_CENTER" | "DINING_HALL";
+  limitGroup?: string | null;
+  limitUnits?: number;
+  perPersonLimit?: number | null;
 };
 type DiningOption = {
   id: string;
@@ -63,9 +75,10 @@ type DiningOption = {
   freeSeats: number;
   seats: { number: number; guestName: string | null; status: string | null; mine?: boolean }[];
 };
-const emptyDiningFloor: DiningOption[] = Array.from({ length: 14 }, (_, index) => ({
+const newDiningNumberByOldNumber = [6, 1, 2, 7, 8, 9, 10, 11, 12, 15, 16, 17, 13, 18, 14, 3, 4, 5];
+const emptyDiningFloor: DiningOption[] = Array.from({ length: 18 }, (_, index) => ({
   id: index === 0 ? "demo-dining-table-1" : `dining-floor-${String(index + 1).padStart(2, "0")}`,
-  label: `Стіл ${String(index + 1).padStart(2, "0")}`,
+  label: `Стіл ${String(newDiningNumberByOldNumber[index]).padStart(2, "0")}`,
   capacity: 10,
   occupiedSeats: 0,
   freeSeats: 10,
@@ -105,7 +118,7 @@ type PendingPhoto = {
   objectKey: string;
   submittedAt: string;
   guest: { displayName: string };
-  assignment: { riddleText: string };
+  assignment: { riddleText: string; targetNames: string[] } | null;
   preview?: string;
 };
 type StaffReservation = {
@@ -118,49 +131,130 @@ type StaffReservation = {
   table: { id: string; label: string };
   guest: { displayName: string };
 };
+type OrganizerGuest = {
+  id: string;
+  login: string;
+  firstName: string;
+  familyName: string | null;
+  active: boolean;
+};
+type GuestDirectoryPerson = {
+  id: string;
+  login: string;
+  firstName: string;
+  familyName: string | null;
+  fullName: string;
+};
 const API = import.meta.env.VITE_API_URL ?? "http://localhost:3000/api";
 const APP_BASE = import.meta.env.BASE_URL;
 const appPath = (path = "") => `${APP_BASE}${path}`;
 const TRAILER_URL = import.meta.env.VITE_TRAILER_URL ?? "";
+const guestFullName = (person: { firstName: string; familyName: string | null }) => [person.firstName, person.familyName].filter(Boolean).join(" ");
+const normalizeGuestText = (value: string) => value.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase("uk-UA");
+const zipCrcTable = Uint32Array.from({ length: 256 }, (_, value) => {
+  let crc = value;
+  for (let bit = 0; bit < 8; bit += 1) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
+  return crc >>> 0;
+});
+function zipCrc32(bytes: Uint8Array) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) crc = zipCrcTable[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+function createZip(files: { name: string; data: Uint8Array; date: Date }[]) {
+  const encoder = new TextEncoder();
+  const localParts: Uint8Array[] = [];
+  const centralParts: Uint8Array[] = [];
+  let localOffset = 0;
+  for (const file of files) {
+    const name = encoder.encode(file.name);
+    const crc = zipCrc32(file.data);
+    const date = Number.isNaN(file.date.getTime()) ? new Date() : file.date;
+    const dosTime = (date.getHours() << 11) | (date.getMinutes() << 5) | Math.floor(date.getSeconds() / 2);
+    const dosDate = ((Math.max(1980, date.getFullYear()) - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate();
+    const local = new Uint8Array(30 + name.length);
+    const localView = new DataView(local.buffer);
+    localView.setUint32(0, 0x04034b50, true);
+    localView.setUint16(4, 20, true);
+    localView.setUint16(6, 0x0800, true);
+    localView.setUint16(8, 0, true);
+    localView.setUint16(10, dosTime, true);
+    localView.setUint16(12, dosDate, true);
+    localView.setUint32(14, crc, true);
+    localView.setUint32(18, file.data.length, true);
+    localView.setUint32(22, file.data.length, true);
+    localView.setUint16(26, name.length, true);
+    local.set(name, 30);
+    localParts.push(local, file.data);
+
+    const central = new Uint8Array(46 + name.length);
+    const centralView = new DataView(central.buffer);
+    centralView.setUint32(0, 0x02014b50, true);
+    centralView.setUint16(4, 20, true);
+    centralView.setUint16(6, 20, true);
+    centralView.setUint16(8, 0x0800, true);
+    centralView.setUint16(10, 0, true);
+    centralView.setUint16(12, dosTime, true);
+    centralView.setUint16(14, dosDate, true);
+    centralView.setUint32(16, crc, true);
+    centralView.setUint32(20, file.data.length, true);
+    centralView.setUint32(24, file.data.length, true);
+    centralView.setUint16(28, name.length, true);
+    centralView.setUint32(42, localOffset, true);
+    central.set(name, 46);
+    centralParts.push(central);
+    localOffset += local.length + file.data.length;
+  }
+  const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
+  const end = new Uint8Array(22);
+  const endView = new DataView(end.buffer);
+  endView.setUint32(0, 0x06054b50, true);
+  endView.setUint16(8, files.length, true);
+  endView.setUint16(10, files.length, true);
+  endView.setUint32(12, centralSize, true);
+  endView.setUint32(16, localOffset, true);
+  return new Blob([...localParts, ...centralParts, end], { type: "application/zip" });
+}
 const allergenInfo = (allergens: string[] | null) => allergens?.length
   ? `Алергени: ${allergens.join(", ")}. Точний склад уточнюйте у персоналу.`
-  : "Алергенна інформація не вказана — уточніть у персоналу.";
+  : "Інформація про алергени не вказана — уточніть у персоналу.";
 
-const menuItems = [
-  {
-    category: "З кухні з любов’ю",
-    items: [
-      ["Вареники з картоплею", "зі шкварками та сметаною"],
-      ["Борщ український", "з пампушкою та часниковим маслом"],
-      ["Котлета по-домашньому", "з картопляним пюре"],
-    ],
-  },
-  {
-    category: "До кави",
-    items: [
-      ["Медівник", "заварний крем, трішки дитинства"],
-      ["Сирник родинний", "з вишневим соусом"],
-    ],
-  },
+const menuLocations = [
+  { key: "GUEST_CENTER" as const, title: "Кафе в Гостьовому центрі", time: "Субота · 11:00–16:00", description: "Затишне місце, щоб поспілкуватися й перекусити." },
+  { key: "DINING_HALL" as const, title: "Їдальня", time: "Субота · 17:00–21:00", description: "Основна частина вечора — спільна вечеря та програма." },
 ];
+const STAFF_KEY_STORAGE = "familynight-staff-key";
 
 function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
-  const [key, setKey] = useState("");
-  const [savedKey, setSavedKey] = useState("");
+  const [key, setKey] = useState(() => window.sessionStorage.getItem(STAFF_KEY_STORAGE) ?? "");
+  const [savedKey, setSavedKey] = useState(() => window.sessionStorage.getItem(STAFF_KEY_STORAGE) ?? "");
   const [authorizing, setAuthorizing] = useState(false);
-  const [section, setSection] = useState<"orders" | "photos" | "reservations">("orders");
+  const [section, setSection] = useState<"orders" | "photos" | "reservations" | "menu" | "guests">("orders");
   const [orders, setOrders] = useState<StaffOrder[]>([]);
   const [photos, setPhotos] = useState<PendingPhoto[]>([]);
   const [reservations, setReservations] = useState<StaffReservation[]>([]);
   const [reservationsLoading, setReservationsLoading] = useState(false);
   const [reservationActionId, setReservationActionId] = useState<string | null>(null);
+  const [organizerGuests, setOrganizerGuests] = useState<OrganizerGuest[]>([]);
+  const [guestsLoading, setGuestsLoading] = useState(false);
+  const [guestLogin, setGuestLogin] = useState("");
+  const [guestFirstName, setGuestFirstName] = useState("");
+  const [guestFamilyName, setGuestFamilyName] = useState("");
+  const [guestSaving, setGuestSaving] = useState(false);
   const [menu, setMenu] = useState<ApiMenuItem[]>([]);
   const [menuLoading, setMenuLoading] = useState(false);
   const [menuError, setMenuError] = useState("");
   const [menuRetry, setMenuRetry] = useState(0);
+  const [guestLimits, setGuestLimits] = useState<Record<string, number>>({ GUEST_CENTER_SNACKS: 0, GUEST_CENTER_COCKTAILS: 0 });
+  const [guestLimitsLoaded, setGuestLimitsLoaded] = useState(false);
+  const [guestLimitsError, setGuestLimitsError] = useState("");
+  const [guestLimitsRetry, setGuestLimitsRetry] = useState(0);
   const [statusMessage, setStatusMessage] = useState("");
   const [guestName, setGuestName] = useState("");
+  const [waiterGuestInputFocused, setWaiterGuestInputFocused] = useState(false);
   const [tableLabel, setTableLabel] = useState("Музейна зона");
+  const [waiterLocation, setWaiterLocation] = useState<"GUEST_CENTER" | "DINING_HALL">("GUEST_CENTER");
+  const [waiterCategory, setWaiterCategory] = useState("Усі");
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [submitting, setSubmitting] = useState(false);
   const headers = {
@@ -195,6 +289,7 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
       }
       if (!response.ok) throw new Error("Службовий API тимчасово недоступний.");
       setOrders((await response.json()) as StaffOrder[]);
+      window.sessionStorage.setItem(STAFF_KEY_STORAGE, candidate);
       setSavedKey(candidate);
     } catch (error) {
       setStatusMessage(
@@ -204,6 +299,28 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
       setAuthorizing(false);
     }
   }
+
+  useEffect(() => {
+    if (!savedKey) return;
+    let active = true;
+    fetch(API + "/organizer/orders", { headers: { "x-organizer-key": savedKey } })
+      .then(async (response) => {
+        if (response.status === 401 || response.status === 403) {
+          window.sessionStorage.removeItem(STAFF_KEY_STORAGE);
+          if (active) {
+            setSavedKey("");
+            setKey("");
+            setStatusMessage("Термін дії доступу завершився. Увійди знову.");
+          }
+          return;
+        }
+        if (!response.ok) return;
+        const data = await response.json() as StaffOrder[];
+        if (active) setOrders(data);
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [savedKey]);
 
   async function updateReservationStatus(reservationId: string, status: "CONFIRMED" | "CANCELLED") {
     if (status === "CANCELLED") {
@@ -230,6 +347,39 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
       setStatusMessage(error instanceof Error ? error.message : "Не вдалося оновити бронювання.");
     } finally {
       setReservationActionId(null);
+    }
+  }
+
+  async function createOrganizerGuest() {
+    setGuestSaving(true);
+    setStatusMessage("");
+    try {
+      const response = await fetch(`${API}/organizer/guests`, {
+        method: "POST", headers,
+        body: JSON.stringify({ login: guestLogin, firstName: guestFirstName, familyName: guestFamilyName }),
+      });
+      const data = await response.json() as OrganizerGuest & { message?: string };
+      if (!response.ok) throw new Error(data.message || "Не вдалося створити користувача.");
+      setOrganizerGuests((current) => [data, ...current]);
+      setGuestLogin(""); setGuestFirstName(""); setGuestFamilyName("");
+      setStatusMessage(`Користувача ${data.login} створено.`);
+    } catch (error) {
+      setStatusMessage(error instanceof Error ? error.message : "Не вдалося створити користувача.");
+    } finally {
+      setGuestSaving(false);
+    }
+  }
+
+  async function toggleOrganizerGuest(guest: OrganizerGuest) {
+    try {
+      const response = await fetch(`${API}/organizer/guests/${guest.id}`, {
+        method: "PATCH", headers, body: JSON.stringify({ active: !guest.active }),
+      });
+      const data = await response.json() as OrganizerGuest & { message?: string };
+      if (!response.ok) throw new Error(data.message || "Не вдалося оновити користувача.");
+      setOrganizerGuests((current) => current.map((row) => row.id === guest.id ? data : row));
+    } catch (error) {
+      setStatusMessage(error instanceof Error ? error.message : "Не вдалося оновити користувача.");
     }
   }
 
@@ -265,7 +415,7 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
     let active = true;
     setMenuLoading(true);
     setMenuError("");
-    fetch(API + "/menu")
+    fetch(API + (mode === "organizer" && section === "menu" ? "/organizer/menu" : "/menu"), { headers })
       .then(async (response) => {
         if (!response.ok) throw new Error("Не вдалося завантажити меню.");
         return await response.json() as ApiMenuItem[];
@@ -274,7 +424,62 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
       .catch((error) => { if (active) setMenuError(error instanceof Error ? error.message : "Меню тимчасово недоступне."); })
       .finally(() => { if (active) setMenuLoading(false); });
     return () => { active = false; };
-  }, [savedKey, mode, menuRetry]);
+  }, [savedKey, mode, section, menuRetry]);
+
+  useEffect(() => {
+    if (!savedKey || mode !== "organizer" || section !== "guests") return;
+    let active = true;
+    setGuestsLoading(true);
+    fetch(`${API}/organizer/guests`, { headers })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Не вдалося завантажити користувачів.");
+        return await response.json() as OrganizerGuest[];
+      })
+      .then((data) => { if (active) setOrganizerGuests(data); })
+      .catch((error) => { if (active) setStatusMessage(error instanceof Error ? error.message : "Не вдалося завантажити користувачів."); })
+      .finally(() => { if (active) setGuestsLoading(false); });
+    return () => { active = false; };
+  }, [savedKey, mode, section]);
+
+  useEffect(() => {
+    if (!savedKey || (mode !== "waiter" && !(mode === "organizer" && section === "orders"))) return;
+    let active = true;
+    fetch(`${API}/organizer/guests`, { headers })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Не вдалося завантажити користувачів.");
+        return await response.json() as (OrganizerGuest & { displayName?: string })[];
+      })
+      .then((data) => { if (active) setOrganizerGuests(data.filter((guest) => guest.active)); })
+      .catch(() => { if (active) setOrganizerGuests([]); });
+    return () => { active = false; };
+  }, [savedKey, mode, section]);
+
+  useEffect(() => {
+    if (!savedKey || !guestName.trim() || (mode !== "waiter" && !(mode === "organizer" && section === "orders"))) {
+      setGuestLimits({ GUEST_CENTER_SNACKS: 0, GUEST_CENTER_COCKTAILS: 0 });
+      setGuestLimitsLoaded(false);
+      setGuestLimitsError("");
+      return;
+    }
+    let active = true;
+    setGuestLimitsLoaded(false);
+    setGuestLimitsError("");
+    let interval = 0;
+    const loadLimits = () => {
+      void fetch(`${API}/organizer/menu/limits?guestName=${encodeURIComponent(guestName.trim())}`, {
+        headers: { "x-organizer-key": savedKey },
+      }).then(async (response) => {
+        if (!response.ok) throw new Error("Не вдалося перевірити ліміти гостя.");
+        return await response.json() as Record<string, number>;
+      }).then((limits) => { if (active) { setGuestLimits(limits); setGuestLimitsLoaded(true); setGuestLimitsError(""); } })
+        .catch(() => { if (active) setGuestLimitsError("Не вдалося перевірити попередні замовлення гостя."); });
+    };
+    const timer = window.setTimeout(() => {
+      void loadLimits();
+      interval = window.setInterval(() => { void loadLimits(); }, 8000);
+    }, 300);
+    return () => { active = false; window.clearTimeout(timer); window.clearInterval(interval); };
+  }, [savedKey, guestName, mode, section, guestLimitsRetry]);
 
   useEffect(() => {
     if (!savedKey || mode !== "organizer" || section !== "reservations") return;
@@ -356,6 +561,38 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
       ),
     );
   }
+
+  async function toggleMenuAvailability(item: ApiMenuItem) {
+    const available = item.available === false;
+    setStatusMessage("");
+    try {
+      const response = await fetch(`${API}/organizer/menu/${item.id}`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ available }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Не вдалося оновити позицію меню.");
+      setMenu((current) => current.map((row) => row.id === item.id ? { ...row, available } : row));
+      setStatusMessage(available ? `«${item.name}» знову доступна для замовлення.` : `«${item.name}» поставлено на стоп.`);
+    } catch (error) {
+      setStatusMessage(error instanceof Error ? error.message : "Не вдалося оновити позицію меню.");
+    }
+  }
+
+  async function updateMenuLocation(item: ApiMenuItem, location: "GUEST_CENTER" | "DINING_HALL") {
+    try {
+      const response = await fetch(`${API}/organizer/menu/${item.id}`, {
+        method: "PATCH", headers, body: JSON.stringify({ location }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Не вдалося змінити локацію страви.");
+      setMenu((current) => current.map((row) => row.id === item.id ? { ...row, location } : row));
+      setStatusMessage(`«${item.name}» переміщено до меню: ${menuLocations.find((row) => row.key === location)?.title}.`);
+    } catch (error) {
+      setStatusMessage(error instanceof Error ? error.message : "Не вдалося змінити локацію страви.");
+    }
+  }
   async function review(photoId: string, status: "APPROVED" | "REJECTED") {
     const response = await fetch(
       API + "/organizer/photos/" + photoId + "/review",
@@ -390,7 +627,8 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
         headers,
         body: JSON.stringify({
           guestName,
-          tableLabel,
+          ...(waiterLocation === "DINING_HALL" ? { tableLabel } : {}),
+          location: waiterLocation,
           items: Object.entries(quantities)
             .filter(([, count]) => count > 0)
             .map(([menuItemId, quantity]) => ({ menuItemId, quantity })),
@@ -505,35 +743,113 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
       ))
     );
 
+  const draftLimitUnits = (group: string) => menu.reduce((sum, item) =>
+    sum + (item.limitGroup === group ? (quantities[item.id] ?? 0) * (item.limitUnits ?? 1) : 0), 0);
+  const menuForWaiter = menu.filter((item) => (item.location ?? "DINING_HALL") === waiterLocation);
+  const categoryPriority = ["Закуски", "Коктейлі", "Напої"];
+  const waiterMenuGroups = Array.from(new Set(menuForWaiter.map((item) => item.category)))
+    .sort((a, b) => {
+      const aOrder = categoryPriority.indexOf(a);
+      const bOrder = categoryPriority.indexOf(b);
+      return (aOrder < 0 ? categoryPriority.length : aOrder) - (bOrder < 0 ? categoryPriority.length : bOrder) || a.localeCompare(b, "uk");
+    })
+    .map((category) => ({ category, items: menuForWaiter.filter((item) => item.category === category) }));
+  const visibleWaiterMenuGroups = waiterCategory === "Усі"
+    ? waiterMenuGroups
+    : waiterMenuGroups.filter((group) => group.category === waiterCategory);
+  const atLimit = (item: ApiMenuItem) => Boolean(item.limitGroup && item.perPersonLimit &&
+    (!guestName.trim() || !guestLimitsLoaded || Boolean(guestLimitsError) || (guestLimits[item.limitGroup] ?? 0) + draftLimitUnits(item.limitGroup) >= item.perPersonLimit));
+  const hasLimitedSelection = menu.some((item) => item.limitGroup && (quantities[item.id] ?? 0) > 0);
+  const draftExceedsLimit = menu.some((item) => item.limitGroup && item.perPersonLimit &&
+    (guestLimits[item.limitGroup] ?? 0) + draftLimitUnits(item.limitGroup) > item.perPersonLimit);
+  const waiterGuestMatches = organizerGuests.filter((person) => {
+    const query = normalizeGuestText(guestName);
+    const fullName = normalizeGuestText([person.firstName, person.familyName].filter(Boolean).join(" "));
+    return fullName.includes(query) || normalizeGuestText(person.firstName).includes(query) || normalizeGuestText(person.familyName ?? "").includes(query) || normalizeGuestText(person.login).includes(query);
+  }).slice(0, 8);
+
   const waiterForm = (
     <section className="waiter-form">
       <h2>Нове замовлення</h2>
       <label>
-        Ім’я гостя
-        <input
-          value={guestName}
-          onChange={(event) => setGuestName(event.target.value)}
-          placeholder="Наприклад, Олена"
-        />
+        Логін або ім’я та прізвище гостя
+        <span className="booking-name-input">
+          <input
+            value={guestName}
+            autoComplete="off"
+            onFocus={() => setWaiterGuestInputFocused(true)}
+            onBlur={() => window.setTimeout(() => setWaiterGuestInputFocused(false), 450)}
+            onChange={(event) => setGuestName(event.target.value)}
+            placeholder="Наприклад, jbetheline або John Bethelite"
+          />
+          {waiterGuestInputFocused && (
+            <div className="guest-search-options" role="listbox">
+              {waiterGuestMatches.map((person) => (
+                <button key={person.id} type="button" role="option" onClick={() => {
+                  setGuestName([person.firstName, person.familyName].filter(Boolean).join(" "));
+                  setWaiterGuestInputFocused(false);
+                }}>{[person.firstName, person.familyName].filter(Boolean).join(" ")} <small>· {person.login}</small></button>
+              ))}
+              {waiterGuestMatches.length === 0 && <small>{organizerGuests.length === 0 ? "Не вдалося завантажити список гостей" : "Користувача не знайдено"}</small>}
+            </div>
+          )}
+        </span>
       </label>
       <label>
-        Стіл / зона
-        <input
-          value={tableLabel}
-          onChange={(event) => setTableLabel(event.target.value)}
-        />
+        Локація меню
+        <select value={waiterLocation} onChange={(event) => {
+          setWaiterLocation(event.target.value as "GUEST_CENTER" | "DINING_HALL");
+          setQuantities({});
+        }}>
+          <option value="GUEST_CENTER">Кафе · Гостьовий центр</option>
+          <option value="DINING_HALL">Їдальня</option>
+        </select>
       </label>
+      {waiterLocation === "DINING_HALL" && <label>
+        Стіл / зона
+        <input value={tableLabel} onChange={(event) => setTableLabel(event.target.value)} />
+      </label>}
+      {waiterLocation === "GUEST_CENTER" && <div className="waiter-limit-summary" aria-live="polite">
+        {guestLimitsError ? <span>{guestLimitsError} <button type="button" onClick={() => setGuestLimitsRetry((value) => value + 1)}>Спробувати ще раз</button></span> : !guestName.trim() ? <span>Введи логін або зареєстроване ім’я гостя, щоб перевірити ліміти.</span> : !guestLimitsLoaded ? <span>Перевіряємо попередні замовлення…</span> : <>
+          <span>Закуски: {(guestLimits.GUEST_CENTER_SNACKS ?? 0) + draftLimitUnits("GUEST_CENTER_SNACKS")} / 6</span>
+          <span>Коктейлі: {(guestLimits.GUEST_CENTER_COCKTAILS ?? 0) + draftLimitUnits("GUEST_CENTER_COCKTAILS")} / 3</span>
+        </>}
+        {draftExceedsLimit && <span role="alert">Це замовлення перевищує ліміт для гостя. Зменш кількість позицій.</span>}
+      </div>}
+      <div className="waiter-category-filters" role="group" aria-label="Фільтр категорій меню">
+        {["Усі", "Закуски", "Напої", "Коктейлі"].map((category) => (
+          <button
+            type="button"
+            key={category}
+            className={waiterCategory === category ? "active" : ""}
+            aria-pressed={waiterCategory === category}
+            onClick={() => setWaiterCategory(category)}
+          >
+            {category}
+          </button>
+        ))}
+      </div>
       <div className="waiter-items">
         {menuLoading ? <div className="staff-menu-message">Завантажуємо меню…</div> : menuError ? (
           <div className="staff-menu-message error" role="alert">
             <span>{menuError}</span>
             <button type="button" onClick={() => setMenuRetry((value) => value + 1)}>Спробувати ще раз</button>
           </div>
-        ) : menu.length === 0 ? <div className="staff-menu-message">Немає доступних позицій меню.</div> : menu.map((item) => (
-          <div key={item.id}>
-            <span>{item.name}</span>
-            <div>
+        ) : waiterMenuGroups.length === 0 ? <div className="staff-menu-message">Немає доступних позицій у цьому меню.</div> : visibleWaiterMenuGroups.length === 0 ? <div className="staff-menu-message">У цій категорії немає позицій.</div> : visibleWaiterMenuGroups.map((group) => (
+          <div className="waiter-menu-category" key={group.category}>
+            <h3>{group.category}</h3>
+            {group.items.map((item) => (
+          <div className="waiter-menu-item" key={item.id}>
+            <div className="waiter-menu-description">
+              <span>{item.name}</span>
+              <small>{item.location === "GUEST_CENTER" ? "Кафе · Гостьовий центр" : "Їдальня"}</small>
+              {item.description && <small>{item.description}</small>}
+              <small className="menu-allergen-info">{allergenInfo(item.allergens)}</small>
+              {item.limitGroup && item.perPersonLimit && <small>Ліміт: {item.perPersonLimit} на людину{(item.limitUnits ?? 1) > 1 ? ` · ${item.limitUnits} одиниць за сет` : ""}</small>}
+            </div>
+            <div className="waiter-quantity-controls">
               <button
+                type="button"
                 onClick={() =>
                   setQuantities({
                     ...quantities,
@@ -545,6 +861,8 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
               </button>
               <b>{quantities[item.id] ?? 0}</b>
               <button
+                type="button"
+                disabled={atLimit(item)}
                 onClick={() =>
                   setQuantities({
                     ...quantities,
@@ -556,6 +874,8 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
               </button>
             </div>
           </div>
+            ))}
+          </div>
         ))}
       </div>
       <button
@@ -563,6 +883,7 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
         disabled={
           !guestName.trim() ||
           !Object.values(quantities).some((value) => value > 0) ||
+          (hasLimitedSelection && (!guestLimitsLoaded || Boolean(guestLimitsError) || draftExceedsLimit)) ||
           submitting
         }
         onClick={createWaiterOrder}
@@ -620,7 +941,7 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
           >
             {authorizing ? "Перевіряємо ключ…" : "Відкрити сторінку"} {!authorizing && <ArrowRight size={16} />}
           </button>
-          <small>Ключ зберігається лише в пам’яті цієї вкладки.</small>
+          <small>Вхід зберігається до закриття вкладки або виходу.</small>
         </section>
       ) : (
         <div className="staff-content">
@@ -641,6 +962,7 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
             <button
               className="staff-lock"
               onClick={() => {
+                window.sessionStorage.removeItem(STAFF_KEY_STORAGE);
                 setSavedKey("");
                 setKey("");
                 setOrders([]);
@@ -679,6 +1001,18 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
                 }}
               >
                 Їдальня{reservations.length > 0 && <b>{reservations.length}</b>}
+              </button>
+              <button
+                className={section === "menu" ? "active" : ""}
+                onClick={() => { setSection("menu"); setStatusMessage(""); }}
+              >
+                Меню
+              </button>
+              <button
+                className={section === "guests" ? "active" : ""}
+                onClick={() => { setSection("guests"); setStatusMessage(""); }}
+              >
+                Користувачі
               </button>
             </nav>
           )}
@@ -721,9 +1055,12 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
                       <img src={photo.preview} alt="Фото гостей на модерацію" />
                     )}
                     <div className="section-kicker">
-                      {photo.guest.displayName}
+                      Завантажив(-ла): {photo.guest.displayName}
                     </div>
-                    <p>{photo.assignment.riddleText}</p>
+                    <p>{photo.assignment?.riddleText ?? "Фото без загадки"}</p>
+                    {photo.assignment && <p className="staff-photo-answer">
+                      Правильна відповідь: {photo.assignment.targetNames.length > 0 ? photo.assignment.targetNames.join(" та ") : "не вказана"}
+                    </p>}
                     <div>
                       <button onClick={() => review(photo.id, "APPROVED")}>
                         <Check size={15} /> Схвалити
@@ -805,6 +1142,89 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
               )}
             </section>
           )}
+          {mode === "organizer" && section === "menu" && (
+            <section className="staff-reservations">
+              <div className="staff-section-head">
+                <h2>Стоп-лист меню</h2>
+                <span>Недоступні страви не показуються гостям і не приймають замовлення</span>
+              </div>
+              {menuLoading ? <div className="staff-empty">Завантажуємо меню…</div> : menuError ? (
+                <div className="staff-menu-message error" role="alert">{menuError}</div>
+              ) : menu.length === 0 ? <div className="staff-empty">Позицій меню поки немає.</div> : (
+                <div className="reservation-list">
+                  {menu.map((item) => (
+                    <article className="reservation-row menu-stop-row" key={item.id}>
+                      <div className="reservation-guest">
+                        <strong>{item.name}</strong>
+                        <span>{item.category}</span>
+                      </div>
+                      <span className={`reservation-status menu-stop-status ${item.available === false ? "cancelled" : "confirmed"}`}>
+                        {item.available === false ? "У стопі" : "Доступна"}
+                      </span>
+                      <select
+                        aria-label={`Локація страви ${item.name}`}
+                        value={item.location ?? "DINING_HALL"}
+                        onChange={(event) => void updateMenuLocation(item, event.target.value as "GUEST_CENTER" | "DINING_HALL")}
+                      >
+                        {menuLocations.map((location) => <option key={location.key} value={location.key}>{location.title}</option>)}
+                      </select>
+                      <button
+                        className={`menu-stop-toggle ${item.available === false ? "is-available" : "is-stopped"}`}
+                        onClick={() => void toggleMenuAvailability(item)}
+                      >
+                        {item.available === false ? "Повернути в меню" : "Поставити на стоп"}
+                      </button>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+          {mode === "organizer" && section === "guests" && (
+            <section className="staff-reservations">
+              <div className="staff-section-head">
+                <h2>Користувачі</h2>
+                <span>Вхід лише за логіном</span>
+              </div>
+              <form className="guest-create-form" onSubmit={(event) => { event.preventDefault(); void createOrganizerGuest(); }}>
+                <label>
+                  Логін
+                  <input value={guestLogin} onChange={(event) => setGuestLogin(event.target.value.toLowerCase())} minLength={3} maxLength={40} pattern="[a-z0-9._-]+" required placeholder="Наприклад, jbethelite" />
+                </label>
+                <label>
+                  Ім’я
+                  <input value={guestFirstName} onChange={(event) => setGuestFirstName(event.target.value)} maxLength={100} required />
+                </label>
+                <label>
+                  Прізвище
+                  <input value={guestFamilyName} onChange={(event) => setGuestFamilyName(event.target.value)} maxLength={100} required />
+                </label>
+                <button className="button button-dark" disabled={guestSaving}>
+                  {guestSaving ? "Створюємо…" : "Створити користувача"}
+                </button>
+              </form>
+              {guestsLoading ? <div className="staff-empty">Завантажуємо користувачів…</div> : organizerGuests.length === 0 ? (
+                <div className="staff-empty">Користувачів поки немає.</div>
+              ) : (
+                <div className="reservation-list">
+                  {organizerGuests.map((guest) => (
+                    <article className="reservation-row guest-account-row" key={guest.id}>
+                      <div className="reservation-guest">
+                        <strong>{guest.firstName} {guest.familyName}</strong>
+                        <span>Логін: <b>{guest.login}</b></span>
+                      </div>
+                      <span className={`reservation-status ${guest.active ? "confirmed" : "cancelled"}`}>
+                        {guest.active ? "Активний" : "Вимкнений"}
+                      </span>
+                      <button className={`guest-account-toggle ${guest.active ? "is-active" : "is-disabled"}`} onClick={() => void toggleOrganizerGuest(guest)}>
+                        {guest.active ? "Вимкнути вхід" : "Увімкнути вхід"}
+                      </button>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
         </div>
       )}
     </main>
@@ -831,7 +1251,7 @@ function QROrderPage({ token }: { token: string }) {
     setError("");
     Promise.all([
       fetch(`${API}/orders/table/${encodeURIComponent(token)}`),
-      fetch(`${API}/menu`),
+      fetch(`${API}/menu/qr`),
     ])
       .then(async ([tableResponse, menuResponse]) => {
         const tableData = await tableResponse.json();
@@ -851,9 +1271,9 @@ function QROrderPage({ token }: { token: string }) {
     fetch(`${API}/auth/guest/me`, { credentials: "include" })
       .then(async (response) => {
         if (response.ok) {
-          const profile = (await response.json()) as { displayName: string };
+          const profile = (await response.json()) as { displayName: string; familyName: string | null };
           setName((current) =>
-            current.trim() ? current : profile.displayName,
+            current.trim() ? current : [profile.displayName, profile.familyName].filter(Boolean).join(" "),
           );
         }
       })
@@ -955,8 +1375,7 @@ function QROrderPage({ token }: { token: string }) {
                 Що тобі <em>смакує?</em>
               </h1>
               <p>
-                Обирай страви — ми передамо замовлення персоналу за твоїм
-                столом.
+                Обирай, що до смаку, а ми подбаємо, щоб твоє замовлення потрапило твого столику
               </p>
             </div>
             {items.length === 0 ? (
@@ -1017,7 +1436,7 @@ function QROrderPage({ token }: { token: string }) {
                   ),
                 )}
                 <section className="qr-order-card">
-                  <div className="section-kicker">КУДИ ПРИНЕСТИ</div>
+                  <div className="section-kicker">КОМУ ПРИНЕСТИ</div>
                   <div className="qr-form">
                     <label>
                       Твоє ім’я
@@ -1026,15 +1445,6 @@ function QROrderPage({ token }: { token: string }) {
                         onChange={(e) => setName(e.target.value)}
                         placeholder="Як до тебе звертатися?"
                         maxLength={100}
-                      />
-                    </label>
-                    <label>
-                      Побажання до замовлення <span>(необов’язково)</span>
-                      <textarea
-                        value={note}
-                        onChange={(e) => setNote(e.target.value)}
-                        placeholder="Наприклад, без цибулі"
-                        maxLength={500}
                       />
                     </label>
                   </div>
@@ -1079,8 +1489,9 @@ function App() {
   const [loginOpen, setLoginOpen] = useState(false);
   const [trailerOpen, setTrailerOpen] = useState(false);
   const [publicMenuOpen, setPublicMenuOpen] = useState(false);
+  const [menuLocationView, setMenuLocationView] = useState<"GUEST_CENTER" | "DINING_HALL">("GUEST_CENTER");
   const [publicScheduleOpen, setPublicScheduleOpen] = useState(false);
-  const [code, setCode] = useState("");
+  const [login, setLogin] = useState("");
   const [error, setError] = useState("");
   const [tab, setTab] = useState<Tab>(
     new URLSearchParams(window.location.search).has("orders")
@@ -1095,10 +1506,13 @@ function App() {
   const [galleryPhotos, setGalleryPhotos] = useState<GalleryPhoto[]>([]);
   const [photoReviewStatus, setPhotoReviewStatus] =
     useState<PhotoReviewStatus>("NONE");
+  const [riddleSolved, setRiddleSolved] = useState(false);
   const [selectedPhoto, setSelectedPhoto] = useState<GalleryPhoto | null>(null);
   const [galleryLoading, setGalleryLoading] = useState(false);
   const [galleryError, setGalleryError] = useState("");
   const [galleryRetry, setGalleryRetry] = useState(0);
+  const [galleryLikePending, setGalleryLikePending] = useState<Set<string>>(() => new Set());
+  const [downloadingLikedPhotos, setDownloadingLikedPhotos] = useState(false);
   const [guestOrders, setGuestOrders] = useState<GuestOrder[]>([]);
   const [ordersError, setOrdersError] = useState("");
   const [catalog, setCatalog] = useState<ApiMenuItem[] | null>(null);
@@ -1106,7 +1520,7 @@ function App() {
   const [catalogError, setCatalogError] = useState("");
   const [catalogRetry, setCatalogRetry] = useState(0);
   const [scheduleData, setScheduleData] = useState<ScheduleData | null>(null);
-  const [guestDirectory, setGuestDirectory] = useState<string[]>([]);
+  const [guestDirectory, setGuestDirectory] = useState<GuestDirectoryPerson[]>([]);
   const [guestCouples, setGuestCouples] = useState<{ firstName: string; secondName: string }[]>([]);
   const [activeGuestInput, setActiveGuestInput] = useState<number | null>(null);
   const [bookingNames, setBookingNames] = useState<string[]>([""]);
@@ -1125,28 +1539,22 @@ function App() {
   } | null>(null);
   const [mobileMenu, setMobileMenu] = useState(false);
 
-  const displayMenu =
-    catalog === null
-      ? catalogLoading || catalogError ? [] : menuItems.map((group) => ({
-          category: group.category,
-          items: group.items.map(([name, description]) => ({
-            name,
-            description,
-            allergens: null as string[] | null,
-          })),
-        }))
-      : Array.from(new Set(catalog.map((item) => item.category))).map(
-          (category) => ({
-            category,
-            items: catalog
-              .filter((item) => item.category === category)
-              .map((item) => ({
-                name: item.name,
-                description: item.description ?? "",
-                allergens: item.allergens,
-              })),
-          }),
-        );
+  const menuSource = catalog ?? [];
+  const displayMenus = menuLocations.map((location) => ({
+    ...location,
+    groups: Array.from(new Set(menuSource.filter((item) => (item.location ?? "DINING_HALL") === location.key).map((item) => item.category))).map((category) => ({
+      category,
+      items: menuSource.filter((item) => (item.location ?? "DINING_HALL") === location.key && item.category === category),
+    })),
+  }));
+  const diningHallTeaserItems = ["Закуски", "Основна страва", "Десерт"].map((category) =>
+    menuSource.find((item) => (item.location ?? "DINING_HALL") === "DINING_HALL" && item.category === category),
+  ).filter((item): item is ApiMenuItem => Boolean(item));
+  const diningHallTeaserCaptions: Record<string, string> = {
+    "Закуски": "Маленький початок великого вечора",
+    "Основна страва": "Коли навіть найбалакучіші роблять паузу",
+    "Десерт": "Покоління змінюються, любов до солодкого — ні...",
+  };
   const displaySchedule = scheduleData?.items.map(
     (item) =>
       [
@@ -1174,7 +1582,7 @@ function App() {
         if (response.ok) {
           const data = (await response.json()) as GuestProfile;
           setProfile(data);
-          setBookingNames((current) => current.length === 1 && !current[0] ? [data.displayName] : current);
+          setBookingNames((current) => current.length === 1 && !current[0] ? [guestFullName(data)] : current);
           setGuest(true);
         }
       })
@@ -1268,6 +1676,7 @@ function App() {
   useEffect(() => {
     if (!guest) {
       setPhotoReviewStatus("NONE");
+      setRiddleSolved(false);
       return;
     }
     let active = true;
@@ -1277,8 +1686,15 @@ function App() {
           credentials: "include",
         });
         if (!response.ok) return;
-        const data = (await response.json()) as { status: PhotoReviewStatus };
-        if (active) setPhotoReviewStatus(data.status);
+        const data = (await response.json()) as { status: PhotoReviewStatus; hasSolved?: boolean };
+        if (active) {
+          setPhotoReviewStatus(data.status);
+          setRiddleSolved(Boolean(data.hasSolved));
+          if (data.status === "REJECTED") {
+            setPhotoSent(false);
+            setFileName("");
+          }
+        }
       } catch {
         /* keep the last known review status */
       }
@@ -1340,27 +1756,28 @@ function App() {
     void fetch(`${API}/reservations/guests`, { credentials: "include" })
       .then(async (response) => {
         if (!response.ok) throw new Error("Не вдалося завантажити список гостей.");
-        return await response.json() as { names: string[]; couples: { firstName: string; secondName: string }[] };
+        return await response.json() as { people: GuestDirectoryPerson[]; couples: { firstName: string; secondName: string }[] };
       })
-      .then(({ names, couples }) => {
+      .then(({ people, couples }) => {
         if (!active) return;
-        setGuestDirectory(names);
+        setGuestDirectory(people);
         setGuestCouples(couples);
-        setBookingNames((current) => current.length === 1 && !current[0] && profile?.displayName
-          ? [profile.displayName]
+        const profileName = profile ? guestFullName(profile) : "";
+        setBookingNames((current) => current.length === 1 && !current[0] && profileName
+          ? [profileName]
           : current);
-        if (profile?.displayName) {
-          const partner = couples.find((pair) => pair.firstName === profile.displayName || pair.secondName === profile.displayName);
-          if (partner) setBookingNames((current) => current.includes(profile.displayName!)
-            ? current.includes(partner.firstName === profile.displayName ? partner.secondName : partner.firstName)
+        if (profileName) {
+          const partner = couples.find((pair) => pair.firstName === profileName || pair.secondName === profileName);
+          if (partner) setBookingNames((current) => current.includes(profileName)
+            ? current.includes(partner.firstName === profileName ? partner.secondName : partner.firstName)
               ? current
-              : [...current, partner.firstName === profile.displayName ? partner.secondName : partner.firstName]
+              : [...current, partner.firstName === profileName ? partner.secondName : partner.firstName]
             : current);
         }
       })
       .catch(() => { if (active) setGuestDirectory([]); });
     return () => { active = false; };
-  }, [guest, tab, profile?.displayName]);
+  }, [guest, tab, profile?.displayName, profile?.familyName]);
 
   useEffect(() => {
     if (!guest || tab !== "reservation") return;
@@ -1368,27 +1785,27 @@ function App() {
   }, [guest, tab]);
 
   async function enter() {
-    if (code.trim().length < 6) {
-      setError("Введіть код із запрошення — щонайменше 6 символів.");
+    if (!/^[a-z0-9._-]{3,40}$/i.test(login.trim())) {
+      setError("Введіть логін довжиною від 3 до 40 символів.");
       return;
     }
     setAuthLoading(true);
     setError("");
     try {
-      const response = await fetch(`${API}/auth/guest/code`, {
+      const response = await fetch(`${API}/auth/guest/login`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code }),
+        body: JSON.stringify({ login }),
       });
       const data = await response.json();
       if (!response.ok)
         throw new Error(
           data.message ||
-            "Не вдалося увійти. Перевірте код або зверніться до організатора.",
+            "Не вдалося увійти. Перевірте логін або зверніться до організатора.",
         );
       setProfile(data as GuestProfile);
-      setBookingNames([data.displayName]);
+      setBookingNames([guestFullName(data as GuestProfile)]);
       setGuest(true);
       setLoginOpen(false);
       setTab(
@@ -1396,7 +1813,7 @@ function App() {
           ? "orders"
           : "mission",
       );
-      setCode("");
+      setLogin("");
     } catch (err) {
       setError(
         err instanceof Error
@@ -1415,6 +1832,52 @@ function App() {
     window.scrollTo(0, 0);
   }
 
+  async function toggleGalleryLike(photoId: string) {
+    if (galleryLikePending.has(photoId)) return;
+    setGalleryLikePending((current) => new Set(current).add(photoId));
+    try {
+      const response = await fetch(`${API}/photos/${photoId}/like`, { method: "POST", credentials: "include" });
+      const data = await response.json() as { likedByMe: boolean; likeCount: number; message?: string };
+      if (!response.ok) throw new Error(data.message || "Не вдалося оновити вподобання.");
+      setGalleryPhotos((current) => current.map((photo) => photo.id === photoId ? { ...photo, ...data } : photo));
+      setSelectedPhoto((current) => current?.id === photoId ? { ...current, ...data } : current);
+    } catch (error) {
+      setGalleryError(error instanceof Error ? error.message : "Не вдалося оновити вподобання.");
+    } finally {
+      setGalleryLikePending((current) => {
+        const next = new Set(current);
+        next.delete(photoId);
+        return next;
+      });
+    }
+  }
+
+  async function downloadLikedPhotos() {
+    const liked = galleryPhotos.filter((photo) => photo.likedByMe && photo.fileUrl);
+    if (!liked.length || downloadingLikedPhotos) return;
+    setDownloadingLikedPhotos(true);
+    setGalleryError("");
+    try {
+      const files = await Promise.all(liked.map(async (photo, index) => {
+        const response = await fetch(photo.fileUrl!);
+        if (!response.ok) throw new Error("Не вдалося завантажити одне з фото.");
+        const blob = await response.blob();
+        const extension = blob.type === "image/png" ? "png" : blob.type === "image/webp" ? "webp" : "jpg";
+        return { name: `family-night-${String(index + 1).padStart(2, "0")}.${extension}`, data: new Uint8Array(await blob.arrayBuffer()), date: new Date(photo.submittedAt) };
+      }));
+      const url = URL.createObjectURL(createZip(files));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "family-night-liked-photos.zip";
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch (error) {
+      setGalleryError(error instanceof Error ? error.message : "Не вдалося підготувати архів фото.");
+    } finally {
+      setDownloadingLikedPhotos(false);
+    }
+  }
+
   async function submitPhoto() {
     if (!photoFile || !profile) return;
     setUploadLoading(true);
@@ -1427,13 +1890,14 @@ function App() {
         credentials: "include",
         body: form,
       });
-      const data = await response.json();
+      const data = await response.json() as { status: PhotoReviewStatus; addedToGallery?: boolean; message?: string };
       if (!response.ok)
         throw new Error(data.message || "Не вдалося завантажити фото.");
       setPhotoSent(true);
-      setPhotoReviewStatus("PENDING");
+      setPhotoReviewStatus(data.status);
+      if (data.status === "APPROVED") setRiddleSolved(true);
       setPhotoFile(null);
-      setFileName("Фото надіслано на перевірку ✓");
+      setFileName("");
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Сервер наразі недоступний.";
@@ -1492,6 +1956,20 @@ function App() {
     setSelectedGuestIndex((current) => Math.max(0, current > guestIndex ? current - 1 : current));
   }
 
+  function bookingPerson(identifier: string) {
+    const key = normalizeGuestText(identifier);
+    if (!key) return null;
+    const exact = guestDirectory.filter((person) => normalizeGuestText(person.login) === key || normalizeGuestText(person.fullName) === key);
+    if (exact.length === 1) return exact[0];
+    if (exact.length > 1) return null;
+    const firstNameMatches = guestDirectory.filter((person) => normalizeGuestText(person.firstName) === key);
+    return firstNameMatches.length === 1 ? firstNameMatches[0] : null;
+  }
+
+  const bookingSelectionsValid = bookingNames.length > 0 && bookingNames.length <= 10 &&
+    bookingNames.every((name) => bookingPerson(name) !== null) &&
+    new Set(bookingNames.map((name) => bookingPerson(name)?.id)).size === bookingNames.length;
+
   function selectBookingGuest(guestIndex: number, guestName: string) {
     setBookingNames((current) => {
       const next = current.map((item, index) => index === guestIndex ? guestName : item);
@@ -1508,8 +1986,8 @@ function App() {
 
   async function bookDiningTable() {
     if (!selectedTable || !profile) return;
-    if (bookingNames.length < 1 || bookingNames.length > 10 || bookingNames.some((name) => !guestDirectory.includes(name.trim())) || new Set(bookingNames.map((name) => name.trim())).size !== bookingNames.length) {
-      setBookingError("Оберіть для кожного місця окремого гостя зі списку.");
+    if (!bookingSelectionsValid) {
+      setBookingError("Вкажіть логін або ім’я та прізвище зареєстрованого гостя для кожного місця.");
       return;
     }
     const seatNumbers = bookingNames.map((_, index) => Number(Object.entries(seatAssignments).find(([, assignedGuest]) => assignedGuest === index)?.[0]));
@@ -1542,7 +2020,7 @@ function App() {
       setSelectedTable("");
       setSelectedMapTable(null);
       setSeatAssignments({});
-      setBookingNames([profile.displayName]);
+      setBookingNames([guestFullName(profile)]);
       setBookingNote("");
       void loadDiningMap();
     } catch (err) {
@@ -1567,7 +2045,7 @@ function App() {
           return;
         }
       } catch {
-        /* Show the code form if the saved session cannot be restored. */
+        /* Show the login form if the saved session cannot be restored. */
       }
       setProfile(null);
     }
@@ -1576,6 +2054,7 @@ function App() {
 
   if (qrToken) return <QROrderPage token={qrToken} />;
   if (staffMode) return <StaffPortal mode={staffMode} />;
+  const hasSolvedRiddle = riddleSolved || photoReviewStatus === "APPROVED";
   return (
     <>
       {!guest ? (
@@ -1614,7 +2093,7 @@ function App() {
               className="button button-dark top-login"
               onClick={openLogin}
             >
-              <LockKeyhole size={15} /> {profile ? "До кабінету" : "Увійти за кодом"}
+              <LockKeyhole size={15} /> {profile ? "До кабінету" : "Увійти за логіном"}
             </button>
             <button
               className="icon-button mobile-toggle"
@@ -1760,28 +2239,14 @@ function App() {
                 </button>
               </div>
               <div className="menu-cards">
-                <article className="menu-card">
-                  <span className="menu-number">01 — ДОМАШНЄ</span>
-                  <span className="dish-name">Борщ та пампушки</span>
-                  <span className="dish-desc">
-                    Той самий смак, який знаєш змалечку.
-                  </span>
-                  <span className="dish-doodle">✳︎</span>
-                </article>
-                <article className="menu-card menu-card-cream">
-                  <span className="menu-number">02 — ДО КАВИ</span>
-                  <span className="dish-name">Медівник</span>
-                  <span className="dish-desc">
-                    На ще одну розмову за столом.
-                  </span>
-                  <span className="dish-doodle">✿</span>
-                </article>
-                <article className="menu-card menu-card-olive">
-                  <span className="menu-number">03 — НА ЗГАДКУ</span>
-                  <span className="dish-name">Теплий чай</span>
-                  <span className="dish-desc">Трав’яний збір із саду.</span>
-                  <span className="dish-doodle">❋</span>
-                </article>
+                {diningHallTeaserItems.map((item, index) => (
+                  <article className={`menu-card${index === 1 ? " menu-card-cream" : index === 2 ? " menu-card-olive" : ""}`} key={item.id}>
+                    <span className="menu-number">0{index + 1} — {item.category.toLocaleUpperCase("uk-UA")}</span>
+                    <span className="dish-name">{item.name}</span>
+                    <span className="dish-desc">{diningHallTeaserCaptions[item.category] ?? item.description}</span>
+                    <span className="dish-doodle">{["✳︎", "✿", "❋"][index % 3]}</span>
+                  </article>
+                ))}
               </div>
             </section>
 
@@ -1797,7 +2262,7 @@ function App() {
                 </h2>
               </div>
               <button className="button button-light" onClick={openLogin}>
-                {profile ? "До кабінету" : "Заходь за кодом"} <ArrowRight size={16} />
+                {profile ? "До кабінету" : "Заходь за логіном"} <ArrowRight size={16} />
               </button>
             </section>
           </main>
@@ -1902,9 +2367,10 @@ function App() {
                 сімейний вечір
               </div>
               <span className="guest-date">СУБОТА · ДЕНЬ ЗУСТРІЧІ</span>
+              <span className="guest-account-name">{profile?.firstName} {profile?.familyName}</span>
               <button
                 className="avatar"
-                title={profile?.displayName ?? "Гість"}
+                title={profile ? `${profile.firstName} ${profile.familyName ?? ""}`.trim() : "Гість"}
               >
                 {profile?.displayName?.slice(0, 1) ?? "Г"}
               </button>
@@ -1973,7 +2439,7 @@ function App() {
                   <div className="welcome-line">
                     <div>
                       <div className="section-kicker">
-                        ТВОЄ ОСОБИСТЕ ЗАВДАННЯ
+                        {hasSolvedRiddle ? "НОВІ СПІЛЬНІ МОМЕНТИ" : "ТВОЄ ОСОБИСТЕ ЗАВДАННЯ"}
                       </div>
                       <h1>
                         Привіт,{" "}
@@ -1983,11 +2449,11 @@ function App() {
                       </h1>
                     </div>
                     <span className="mission-badge">
-                      <Sparkles size={15} /> ТВОЯ ЗАГАДКА
+                      <Sparkles size={15} /> {hasSolvedRiddle ? "ЗАГАДКУ РОЗГАДАНО" : "ТВОЯ ЗАГАДКА"}
                     </span>
                   </div>
-                  <div className="mission-layout">
-                    <article className="riddle-card">
+                  <div className={`mission-layout${hasSolvedRiddle ? " mission-solved" : ""}`}>
+                    {!hasSolvedRiddle && <article className="riddle-card">
                       <div className="riddle-top">
                         <span>ЗНАЙДИ СВОЮ ЛЮДИНУ</span>
                         <span>№ 01</span>
@@ -2022,9 +2488,9 @@ function App() {
                         </span>
                         <span className="riddle-spark">✳︎</span>
                       </div>
-                    </article>
+                    </article>}
                     <div className="mission-aside">
-                      <div className="mission-note">
+                      {!hasSolvedRiddle && <div className="mission-note">
                         <span className="note-icon">
                           <MapPin size={18} />
                         </span>
@@ -2035,23 +2501,48 @@ function App() {
                             завантаж сюди.
                           </p>
                         </div>
-                      </div>
+                      </div>}
                       <div className="upload-card">
                         <div className="upload-title">
                           <Camera size={18} />
-                          <span>Ваша спільна світлина</span>
+                          <span>{hasSolvedRiddle ? "Зберігай спільні моменти" : "Ваша спільна світлина"}</span>
                         </div>
-                        {photoReviewStatus === "APPROVED" ? (
-                          <div className="photo-feedback approved">
-                            <Check size={19} />
-                            <div>
-                              <strong>Ви успішно відгадали загадку!</strong>
-                              <span>
-                                І створили власну мить, яка вже стала частиною
-                                нашої спільної історії.
-                              </span>
-                            </div>
-                          </div>
+                          {hasSolvedRiddle ? (
+                            <>
+                              <div className="photo-feedback approved">
+                                <Check size={19} />
+                                <div>
+                                  <strong>Ви успішно відгадали загадку!</strong>
+                                  <span>Загадку розгадано — час створювати нові спільні моменти! Фотографуйте усмішки й теплі миті вечора та додавайте світлини: вони одразу з’являться в галереї без перевірки.</span>
+                                </div>
+                              </div>
+                              <label className="upload-drop upload-drop-compact">
+                                <input
+                                  type="file"
+                                  accept="image/jpeg,image/png,image/webp"
+                                  onChange={(event) => {
+                                    const selected = event.target.files?.[0] ?? null;
+                                    setUploadError("");
+                                    setPhotoSent(false);
+                                    if (selected && selected.size > 15 * 1024 * 1024) {
+                                      setPhotoFile(null);
+                                      event.target.value = "";
+                                      setUploadError("Фото має бути не більше 15 МБ.");
+                                      return;
+                                    }
+                                    setPhotoFile(selected);
+                                    setFileName(selected?.name || "");
+                                  }}
+                                />
+                                {fileName && !photoFile ? <><Check size={20} /><strong>{fileName}</strong></> : <><span className="upload-plus">+</span><strong>{photoFile?.name || "Додай ще один спільний момент"}</strong><small>JPG, PNG або WebP · до 15 МБ</small></>}
+                                <span className="button button-dark upload-button">{photoFile ? "Замінити фото" : "Обрати фото"}</span>
+                              </label>
+                              <button className="submit-photo" disabled={!photoFile || uploadLoading} onClick={submitPhoto}>
+                                {uploadLoading ? "Додаємо до галереї…" : photoSent ? "Додано до галереї ✓" : "Додати фото до галереї"} <ArrowRight size={16} />
+                              </button>
+                              {uploadError && <p className="form-error">{uploadError}</p>}
+                              <p className="upload-privacy"><LockKeyhole size={12} /> Фото побачать лише гості вечора</p>
+                            </>
                         ) : photoReviewStatus === "PENDING" ? (
                           <div className="photo-feedback pending">
                             <Clock3 size={19} />
@@ -2142,14 +2633,14 @@ function App() {
                           </>
                         )}
                       </div>
-                      <div className="hint-card">
+                      {!hasSolvedRiddle && <div className="hint-card">
                         <span>МАЛЕНЬКА ПІДКАЗКА</span>
                         <p>
                           Подивись на фотозони в головній залі — одна з них має
                           щось спільне з твоєю загадкою.
                         </p>
                         <Sparkles size={17} />
-                      </div>
+                      </div>}
                     </div>
                   </div>
                 </>
@@ -2171,6 +2662,16 @@ function App() {
                     Світлини з вечора та маленькі підказки до людей, які зробили
                     їх особливими.
                   </p>
+                  <div className="gallery-actions">
+                    <button
+                      type="button"
+                      className="button button-dark gallery-download-favorites"
+                      disabled={downloadingLikedPhotos || galleryPhotos.every((photo) => !photo.likedByMe || !photo.fileUrl)}
+                      onClick={() => void downloadLikedPhotos()}
+                    >
+                      <Download size={16} /> {downloadingLikedPhotos ? "Готуємо архів…" : `Завантажити вподобані (${galleryPhotos.filter((photo) => photo.likedByMe).length})`}
+                    </button>
+                  </div>
                   {galleryError && (
                     <div className="load-error" role="alert">
                       <span>{galleryError}</span>
@@ -2214,6 +2715,17 @@ function App() {
                             <Image size={15} /> Переглянути
                           </span>
                         </button>
+                        <button
+                          type="button"
+                          className={`gallery-like-button${photo.likedByMe ? " liked" : ""}`}
+                          aria-label={photo.likedByMe ? "Прибрати вподобання" : "Вподобати фото"}
+                          aria-pressed={photo.likedByMe}
+                          disabled={galleryLikePending.has(photo.id)}
+                          onClick={() => void toggleGalleryLike(photo.id)}
+                        >
+                          <Heart size={16} fill={photo.likedByMe ? "currentColor" : "none"} />
+                          <span>{photo.likeCount}</span>
+                        </button>
                         <div className="gallery-caption">
                           <span>
                             {photo.guest.displayName} ·{" "}
@@ -2221,9 +2733,20 @@ function App() {
                               "uk-UA",
                             )}
                           </span>
-                          <strong>
-                            {photo.caption || photo.assignment.riddleText}
-                          </strong>
+                          {photo.assignment ? <>
+                            <span className={`gallery-caption-kicker${photo.caption ? " is-caption" : ""}`}>
+                              {photo.caption ? "Підпис до фото" : "Загадка до фото"}
+                            </span>
+                            <strong>{photo.caption || photo.assignment.riddleText}</strong>
+                          </> : <>
+                            <span className="gallery-caption-kicker is-memory">Спільний момент</span>
+                            {photo.caption && <strong>{photo.caption}</strong>}
+                          </>}
+                          {photo.assignment && photo.assignment.targetNames.length > 0 && (
+                            <span className="gallery-riddle-target">
+                              Загадка стосується: <strong>{photo.assignment.targetNames.join(" та ")}</strong>
+                            </span>
+                          )}
                         </div>
                       </article>
                     ))}
@@ -2245,20 +2768,15 @@ function App() {
                   <div className="welcome-line">
                     <div>
                       <div className="section-kicker">
-                        КАВ’ЯРНЯ ГОСТЬОВОГО ЦЕНТРУ
+                        ДВА МІСЦЯ · ДВА МЕНЮ
                       </div>
                       <h1>
                         Смак <em>зустрічі.</em>
                       </h1>
                     </div>
-                    <span className="mission-badge">
-                      <Coffee size={15} /> 16:00 — 21:00
-                    </span>
                   </div>
                   <p className="page-intro">
-                    Обирай, що до душі. У сучасній залі замовлення можна
-                    передати за QR-кодом на столі, а в музейній зоні прийде
-                    офіціант.
+                    Два меню для різних частин нашого вечора.
                   </p>
                   {catalogLoading && catalog === null && (
                     <p className="load-status" role="status">Завантажуємо меню…</p>
@@ -2273,31 +2791,55 @@ function App() {
                       }}>Спробувати ще раз</button>
                     </div>
                   )}
-                  <div className="menu-page">
-                    {displayMenu.map((group) => (
-                      <section className="menu-group" key={group.category}>
-                        <h2>{group.category}</h2>
-                        {group.items.map((item) => (
-                          <div className="menu-row" key={item.name}>
-                            <div>
-                              <strong>{item.name}</strong>
-                              <span>{item.description}</span>
-                              <small className="menu-allergen-info">{allergenInfo(item.allergens)}</small>
+                  <div className="menu-location-switch" role="group" aria-label="Оберіть місце меню">
+                    {menuLocations.map((location) => (
+                      <button type="button" key={location.key} aria-pressed={menuLocationView === location.key} className={menuLocationView === location.key ? "active" : ""} onClick={() => setMenuLocationView(location.key)}>
+                        <span>{location.title}</span><small>{location.time.replace("Субота · ", "")}</small>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="menu-page menu-locations">
+                    {displayMenus.filter((location) => location.key === menuLocationView).map((location) => (
+                      <section className="menu-location" key={location.key}>
+                        <div className="menu-location-heading">
+                          <div className="section-kicker">{location.time}</div>
+                          <h2>{location.title}</h2>
+                          <p>{location.description}</p>
+                          <div className="menu-order-note">
+                            {location.key === "GUEST_CENTER" ? <Coffee size={15} /> : <Utensils size={15} />}
+                            <span>{location.key === "GUEST_CENTER" ? "Замовлення приймає персонал" : "Замовлення через QR-код за столом"}</span>
+                          </div>
+                        </div>
+                        {location.key === "GUEST_CENTER" && (
+                          <div className="guest-center-menu">
+                            <div className="guest-center-menu-note">
+                              <strong>Закуски</strong>
+                              <p>Сет «The Appetizer Collection» — повна колекція. Сет «3в1» — без риби. Також можна обрати будь-яку закуску окремо. До 6 закусок на людину.</p>
+                            </div>
+                            <div className="guest-center-menu-note">
+                              <strong>Напої</strong>
+                              <p>До 3 коктейлів на людину. Фреш — без обмеження. Також будуть кола, спрайт, звичайний чай і кава, а ще чай у чайничках: ройбуш, анчан і «Персикове зачарування».</p>
                             </div>
                           </div>
-                        ))}
+                        )}
+                        {location.groups.length > 0 ? location.groups.map((group) => (
+                          <section className="menu-group" key={group.category}>
+                            <h3>{group.category}</h3>
+                            {group.items.map((item) => (
+                              <div className="menu-row" key={item.id}>
+                                <div>
+                                  <strong>{item.name}</strong>
+                                  <span>{item.description}</span>
+                                  <small className="menu-allergen-info">{allergenInfo(item.allergens)}</small>
+                                </div>
+                              </div>
+                            ))}
+                          </section>
+                        )) : location.key === "DINING_HALL" && !catalogLoading && !catalogError ? (
+                          <p className="menu-location-empty">Меню їдальні скоро з’явиться.</p>
+                        ) : null}
                       </section>
                     ))}
-                    {displayMenu.length === 0 && !catalogLoading && !catalogError && (
-                      <p>Меню ще не опубліковано. Зверніться до офіціанта.</p>
-                    )}
-                  </div>
-                  <div className="menu-callout">
-                    <Utensils size={18} />
-                    <span>
-                      Замовлення приймаємо лише на місці — скануй QR-код за
-                      столом або звернись до офіціанта.
-                    </span>
                   </div>
                 </>
               )}
@@ -2317,8 +2859,7 @@ function App() {
                     </span>
                   </div>
                   <p className="page-intro">
-                    Статус оновлюється автоматично. Тут показані QR-замовлення,
-                    оформлені під час входу у твій гостьовий профіль.
+                    Статус замовлень оновлюється автоматично. Тут показана історія твоїх замовлень. 
                   </p>
                   {ordersError && (
                     <div className="form-error">{ordersError}</div>
@@ -2327,8 +2868,7 @@ function App() {
                     <div className="orders-empty">
                       <Coffee size={18} />
                       <span>
-                        Замовлень поки немає. Увійди в профіль перед оформленням
-                        замовлення за QR-кодом — тоді воно з’явиться тут.
+                        Поки що тут чистий аркуш. Але саме ти можеш написати першу сторінку! <br /> Заповни сторінку своїми замовленнями 😉
                       </span>
                     </div>
                   ) : (
@@ -2395,7 +2935,7 @@ function App() {
                       <Users size={14} /> СТІЛ ДЛЯ РОДИНИ
                     </span>
                   </div>
-                  <p className="page-intro">Оберіть стіл і місця для себе та супутників на інтерактивній схемі.</p>
+                  <p className="page-intro">Оберіть стіл і місця для себе та друзів на інтерактивній схемі.</p>
                   {reservationDone && (
                     <div className="booking-success">
                       <Check size={22} />
@@ -2417,12 +2957,12 @@ function App() {
                           <div className="booking-name-list">
                             {bookingNames.map((name, index) => (
                               <label key={index}>
-                                {index === 0 ? "Ви або відповідальна особа" : `Супутник ${index}`}
+                                {index === 0 ? "Ви або відповідальна особа" : `Друг ${index}`}
                                 <span className="booking-name-input">
                                   <input
                                     value={name}
                                     maxLength={100}
-                                    placeholder={index === 0 ? profile?.displayName ?? "Ваше ім’я" : "Ім’я та прізвище"}
+                                    placeholder={index === 0 ? (profile ? guestFullName(profile) : "Ваше ім’я") : "Логін або ім’я та прізвище"}
                                     autoComplete="off"
                                     onBlur={() => window.setTimeout(() => setActiveGuestInput((current) => current === index ? null : current), 450)}
                                     onFocus={() => setActiveGuestInput(index)}
@@ -2430,13 +2970,13 @@ function App() {
                                   />
                                   {activeGuestInput === index && (
                                     <div className="guest-search-options" role="listbox">
-                                      {guestDirectory.filter((guestName) => guestName.toLocaleLowerCase().includes(name.toLocaleLowerCase()) && !bookingNames.some((chosen, chosenIndex) => chosenIndex !== index && chosen === guestName)).slice(0, 8).map((guestName) => (
-                                        <button key={guestName} type="button" role="option" onClick={() => {
-                                          selectBookingGuest(index, guestName);
+                                      {guestDirectory.filter((person) => normalizeGuestText(person.fullName).includes(normalizeGuestText(name)) || normalizeGuestText(person.login).includes(normalizeGuestText(name)) || normalizeGuestText(person.firstName).includes(normalizeGuestText(name))).filter((person) => !bookingNames.some((chosen, chosenIndex) => chosenIndex !== index && bookingPerson(chosen)?.id === person.id)).slice(0, 8).map((person) => (
+                                        <button key={person.id} type="button" role="option" onClick={() => {
+                                          selectBookingGuest(index, person.fullName);
                                           setActiveGuestInput(null);
-                                        }}>{guestName}</button>
+                                        }}>{person.fullName} <small>· {person.login}</small></button>
                                       ))}
-                                      {guestDirectory.filter((guestName) => guestName.toLocaleLowerCase().includes(name.toLocaleLowerCase())).length === 0 && <small>Користувача не знайдено</small>}
+                                      {guestDirectory.filter((person) => normalizeGuestText(person.fullName).includes(normalizeGuestText(name)) || normalizeGuestText(person.login).includes(normalizeGuestText(name)) || normalizeGuestText(person.firstName).includes(normalizeGuestText(name))).length === 0 && <small>Користувача не знайдено</small>}
                                     </div>
                                   )}
                                   {bookingNames.length > 1 && (
@@ -2449,18 +2989,9 @@ function App() {
                             ))}
                           </div>
                           <button className="booking-add-guest" type="button" disabled={bookingNames.length >= 10} onClick={() => { setBookingNames((current) => [...current, ""]); setSelectedGuestIndex(bookingNames.length); }}>
-                            + Додати супутника
+                            + Додати друга
                           </button>
                         </div>
-                        <label className="booking-note">
-                          Побажання до бронювання
-                          <textarea
-                            value={bookingNote}
-                            onChange={(e) => setBookingNote(e.target.value)}
-                            maxLength={500}
-                            placeholder="Наприклад, дитяче крісло"
-                          />
-                        </label>
                       </div>
                       {bookingError && (
                         <p className="form-error booking-error">
@@ -2479,23 +3010,24 @@ function App() {
                             </button>
                           </div>
                           <div className="dining-map-legend">
-                            <span><i className="legend-free" /> Вільне місце</span>
-                            <span><i className="legend-partial" /> Обране вами</span>
-                            <span><i className="legend-full" /> Зайняте</span>
+                            <span><i className="legend-free" /> Вільний стіл</span>
+                            <span><i className="legend-partial" /> Частково зайнятий</span>
+                            <span><i className="legend-full" /> Усі місця зайняті</span>
                           </div>
                           <p className="dining-map-hint">Схема доступна одразу. Оберіть стіл, потім призначте кожній людині конкретне місце.</p>
                           <div className="floorplan-viewport">
                             <div className="floorplan-room">
                               <svg className="floorplan-walls" viewBox="0 0 100 1000" preserveAspectRatio="none" aria-hidden="true">
-                                <path d="M0 0H100V1000H2V850H35V610M35 545V310H0V0" />
+                                <path d="M0 0H100V1000H0V720H26V320H0V0" />
                               </svg>
                               {availableTables.map((table, index) => {
                                 const tableNumber = Number(table.label.match(/\d+/)?.[0] ?? index + 1);
                                 const tableClass = String(tableNumber).padStart(2, "0");
+                                const tableState = table.freeSeats === 0 ? "no-space" : table.occupiedSeats > 0 ? "partly-occupied" : "has-space";
                                 return (
                                   <button
                                     key={table.id}
-                                    className={`floor-table floor-table-${tableClass} ${table.occupiedSeats ? "partly-occupied" : "has-space"} ${selectedTable === table.id ? "booking-selected" : ""}`}
+                                    className={`floor-table floor-table-${tableClass} ${tableState} ${selectedTable === table.id ? "booking-selected" : ""}`}
                                     disabled={mapLoading}
                                     onClick={() => {
                                       if (selectedTable !== table.id) {
@@ -2517,7 +3049,8 @@ function App() {
                                   </button>
                                 );
                               })}
-                              <span className="floor-entry-label">ВХІД →</span>
+                              <span className="floor-entry-label floor-entry-middle"><ArrowRight size={13} /> ВХІД</span>
+                              <span className="floor-entry-label floor-entry-bottom"><ArrowUp size={15} /> ВХІД</span>
                             </div>
                           </div>
                           {selectedTable && (() => {
@@ -2525,7 +3058,7 @@ function App() {
                             return chosen ? (
                               <div className="selected-table-summary">
                                 <span><Check size={16} /> Обрано {chosen.label} · {Object.keys(seatAssignments).length}/{bookingNames.length} місць для вашої компанії</span>
-                                <button className="button button-dark" disabled={Object.keys(seatAssignments).length !== bookingNames.length || bookingNames.some((name) => !guestDirectory.includes(name.trim())) || new Set(bookingNames).size !== bookingNames.length || bookingLoading} onClick={bookDiningTable}>
+                                <button className="button button-dark" disabled={Object.keys(seatAssignments).length !== bookingNames.length || !bookingSelectionsValid || bookingLoading} onClick={bookDiningTable}>
                                   {bookingLoading ? "Зберігаємо…" : "Забронювати стіл"}
                                   <ArrowRight size={16} />
                                 </button>
@@ -2632,7 +3165,7 @@ function App() {
         const occupants = table.seats.filter((seat) => seat.guestName);
         const assignedCount = Object.keys(seatAssignments).length;
         const replaceableSeats = table.seats.filter((seat) => seat.mine).length;
-        const allAssigned = assignedCount === bookingNames.length && bookingNames.every((name) => guestDirectory.includes(name.trim())) && new Set(bookingNames).size === bookingNames.length && table.freeSeats + replaceableSeats >= bookingNames.length;
+        const allAssigned = assignedCount === bookingNames.length && bookingSelectionsValid && table.freeSeats + replaceableSeats >= bookingNames.length;
         const assignedSeatFor = (guestIndex: number) => Number(Object.entries(seatAssignments).find(([, assigned]) => assigned === guestIndex)?.[0]) || null;
         return (
           <div className="table-detail-backdrop" onClick={() => setSelectedMapTable(null)}>
@@ -2669,7 +3202,7 @@ function App() {
                     const seatNumber = assignedSeatFor(index);
                     return (
                       <button key={index} className={selectedGuestIndex === index ? "active" : ""} onClick={() => setSelectedGuestIndex(index)}>
-                        <span>{name.trim() || `Гість ${index + 1}`}</span>
+                        <span>{name.trim() || `Друг ${index + 1}`}</span>
                         <small>{seatNumber ? `Місце ${seatNumber}` : "Оберіть місце"}</small>
                       </button>
                     );
@@ -2712,7 +3245,7 @@ function App() {
           </button>
           <img
             src={selectedPhoto.fileUrl}
-            alt={selectedPhoto.caption || selectedPhoto.assignment.riddleText}
+            alt={selectedPhoto.caption || selectedPhoto.assignment?.riddleText || `Фото від ${selectedPhoto.guest.displayName}`}
             onClick={(event) => event.stopPropagation()}
           />
           <div
@@ -2721,19 +3254,31 @@ function App() {
           >
             <div>
               <strong>{selectedPhoto.guest.displayName}</strong>
-              <span>
-                {selectedPhoto.caption || selectedPhoto.assignment.riddleText}
-              </span>
+              {(selectedPhoto.caption || selectedPhoto.assignment?.riddleText) && <span>
+                {selectedPhoto.caption || selectedPhoto.assignment?.riddleText}
+              </span>}
             </div>
-            {selectedPhoto.fileUrl && (
-              <a
-                className="lightbox-download"
-                href={selectedPhoto.fileUrl}
-                download={`simейний-вечір-${selectedPhoto.id}.jpg`}
+            <div className="lightbox-actions">
+              <button
+                type="button"
+                className="photo-like-action"
+                aria-pressed={selectedPhoto.likedByMe}
+                disabled={galleryLikePending.has(selectedPhoto.id)}
+                onClick={() => void toggleGalleryLike(selectedPhoto.id)}
               >
-                <Download size={17} /> Завантажити
-              </a>
-            )}
+                <Heart size={17} fill={selectedPhoto.likedByMe ? "currentColor" : "none"} />
+                {selectedPhoto.likedByMe ? "Вподобано" : "Вподобати"} · {selectedPhoto.likeCount}
+              </button>
+              {selectedPhoto.fileUrl && (
+                <a
+                  className="lightbox-download"
+                  href={selectedPhoto.fileUrl}
+                  download={`simейний-вечір-${selectedPhoto.id}.jpg`}
+                >
+                  <Download size={17} /> Завантажити
+                </a>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -2757,22 +3302,23 @@ function App() {
               <em>тут свої.</em>
             </h2>
             <p>
-              Введи особистий код із запрошення — і побачиш свою загадку та всі
+              Введи логін, який тобі надав організатор, і побачиш свою загадку та всі
               подробиці вечора.
             </p>
-            <label className="code-label" htmlFor="guest-code">
-              ТВІЙ КОД ЗАПРОШЕННЯ
+            <label className="code-label" htmlFor="guest-login">
+              ТВІЙ ЛОГІН
             </label>
             <input
-              id="guest-code"
+              id="guest-login"
               autoFocus
-              value={code}
+              autoComplete="username"
+              value={login}
               onChange={(e) => {
-                setCode(e.target.value);
+                setLogin(e.target.value);
                 setError("");
               }}
               onKeyDown={(e) => e.key === "Enter" && enter()}
-              placeholder="Введи код із запрошення"
+              placeholder="Наприклад, jbethelite"
             />
             {error && <div className="form-error">{error}</div>}
             <button
@@ -2784,7 +3330,7 @@ function App() {
               {!authLoading && <ArrowRight size={17} />}
             </button>
             <span className="code-help">
-              <LockKeyhole size={12} /> Не маєш коду? Звернись до організатора.
+              <LockKeyhole size={12} /> Не маєш логіна? Звернись до організатора.
             </span>
             <div className="modal-decoration">✳︎︎</div>
           </section>
@@ -2806,14 +3352,18 @@ function App() {
             >
               <X size={19} />
             </button>
-            <div className="section-kicker">КАВ’ЯРНЯ ГОСТЬОВОГО ЦЕНТРУ</div>
-            <h2>
-              Меню <em>вечора.</em>
-            </h2>
-            <p>
-              Перегляд меню доступний усім. Замовлення приймаємо на місці —
-              через QR-код або офіціанта.
-            </p>
+            <div className="public-menu-intro">
+              <div className="section-kicker">СМАКИ НАШОЇ ЗУСТРІЧІ</div>
+              <h2>Меню <em>вечора.</em></h2>
+              <p>Обирай до смаку й приходь трохи раніше — буде час посидіти разом.</p>
+            </div>
+            <div className="menu-location-switch public-menu-location-switch" role="group" aria-label="Оберіть місце меню">
+              {menuLocations.map((location) => (
+                <button type="button" key={location.key} aria-pressed={menuLocationView === location.key} className={menuLocationView === location.key ? "active" : ""} onClick={() => setMenuLocationView(location.key)}>
+                  <span>{location.title}</span><small>{location.time.replace("Субота · ", "")}</small>
+                </button>
+              ))}
+            </div>
             {catalogLoading && catalog === null && (
               <p className="load-status" role="status">Завантажуємо меню…</p>
             )}
@@ -2827,22 +3377,37 @@ function App() {
                 }}>Спробувати ще раз</button>
               </div>
             )}
-            <div className="public-menu-list">
-              {displayMenu.map((group) => (
-                <div key={group.category}>
-                  <h3>{group.category}</h3>
-                  {group.items.map((item) => (
-                    <div className="public-menu-item" key={item.name}>
-                      <span>
-                        <strong>{item.name}</strong>
-                        <small>{item.description}</small>
-                        <small className="menu-allergen-info">{allergenInfo(item.allergens)}</small>
-                      </span>
+            <div className="public-menu-list public-menu-locations">
+              {displayMenus.filter((location) => location.key === menuLocationView).map((location) => (
+                <section className="public-menu-location" key={location.key}>
+                  <div className="public-menu-location-heading">
+                    <span>{location.key === "GUEST_CENTER" ? "11:00 — 16:00" : "17:00 — 21:00"}</span>
+                    <h3>{location.title}</h3>
+                    <p>{location.description}</p>
+                    <div className="menu-order-note">
+                      {location.key === "GUEST_CENTER" ? <Coffee size={15} /> : <Utensils size={15} />}
+                      <span>{location.key === "GUEST_CENTER" ? "Замовлення приймає персонал" : "Замовлення через QR-код за столом"}</span>
+                    </div>
+                  </div>
+                  {location.key === "GUEST_CENTER" && <>
+                    <div className="public-menu-note-grid">
+                      <div><strong>Закуски</strong><p>Сет «The Appetizer Collection» — повна колекція; сет «3в1» — без риби. Можна обрати закуски окремо. До 6 на людину.</p></div>
+                      <div><strong>Напої</strong><p>До 3 коктейлів на людину, фреш без обмеження. Також будуть кола, спрайт, чай, кава й авторські чаї.</p></div>
+                    </div>
+                  </>}
+                  {location.groups.map((group) => (
+                    <div key={group.category}>
+                      <h3>{group.category}</h3>
+                      {group.items.map((item) => (
+                        <div className="public-menu-item" key={item.id}>
+                          <span><strong>{item.name}</strong><small>{item.description}</small><small className="menu-allergen-info">{allergenInfo(item.allergens)}</small></span>
+                        </div>
+                      ))}
                     </div>
                   ))}
-                </div>
+                  {location.key === "DINING_HALL" && location.groups.length === 0 && !catalogLoading && !catalogError && <p>Меню їдальні скоро з’явиться.</p>}
+                </section>
               ))}
-              {displayMenu.length === 0 && !catalogLoading && !catalogError && <p>Меню поки не опубліковано.</p>}
             </div>
           </section>
         </div>

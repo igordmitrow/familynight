@@ -24,17 +24,24 @@ import {
 } from "./entities.js";
 import { PushService } from "./push.controller.js";
 import { guestCoupleMap } from "./couples.js";
+import { GuestIdentityRecord, guestFullName, resolveGuestIdentity } from "./guest-identities.js";
 
-function assertCouplesTogether(names: string[], guests: Guest[], partnerByGuest: Map<string, string>) {
-  const nameById = new Map(guests.map((guest) => [guest.id, guest.displayName.trim()]));
-  const selected = new Set(names.map((name) => name.trim()));
+function assertCouplesTogether(guestIds: string[], partnerByGuest: Map<string, string>) {
+  const selected = new Set(guestIds);
   for (const [guestId, partnerId] of partnerByGuest) {
-    const guestName = nameById.get(guestId);
-    const partnerName = nameById.get(partnerId);
-    if (guestName && partnerName && selected.has(guestName) !== selected.has(partnerName)) {
+    if (selected.has(guestId) !== selected.has(partnerId)) {
       throw new BadRequestException("Бронюйте пару разом: додайте обох гостей до одного столу.");
     }
   }
+}
+
+async function resolveReservationGuests(db: DatabaseService, identifiers: string[]) {
+  const guests = await db.repo(Guest).find({ select: { id: true, login: true, displayName: true, familyName: true } }) as GuestIdentityRecord[];
+  const resolved = identifiers.map((identifier) => resolveGuestIdentity(guests, identifier));
+  if (resolved.some((guest) => !guest)) throw new BadRequestException("Оберіть гостя за логіном або зареєстрованим ім’ям та прізвищем.");
+  const unique = resolved as GuestIdentityRecord[];
+  if (new Set(unique.map((guest) => guest.id)).size !== unique.length) throw new BadRequestException("Оберіть різних гостей для кожного місця.");
+  return { guests: unique, names: unique.map(guestFullName) };
 }
 
 const ACTIVE = [ReservationStatus.PENDING, ReservationStatus.CONFIRMED];
@@ -91,11 +98,12 @@ export class ReservationsController {
   ) {}
   @Get("guests") async guests(@Req() request: Request) {
     await this.auth.guestIdFromRequest(request);
-    const records = await this.db.repo(Guest).find({ select: { id: true, displayName: true }, order: { displayName: "ASC" } });
+    const records = await this.db.repo(Guest).find({ select: { id: true, login: true, displayName: true, familyName: true }, order: { displayName: "ASC", familyName: "ASC" } });
     const pairs = await guestCoupleMap(this.db);
-    const namesById = new Map(records.map((guest) => [guest.id, guest.displayName.trim()]));
+    const namesById = new Map(records.map((guest) => [guest.id, guestFullName(guest)]));
     const couples = [...pairs].filter(([id, partnerId]) => id < partnerId).map(([id, partnerId]) => ({ firstName: namesById.get(id), secondName: namesById.get(partnerId) })).filter((pair): pair is { firstName: string; secondName: string } => Boolean(pair.firstName && pair.secondName));
-    return { names: [...new Set(records.map((guest) => guest.displayName.trim()))].filter(Boolean), couples };
+    const people = records.map((guest) => ({ id: guest.id, login: guest.login, firstName: guest.displayName, familyName: guest.familyName, fullName: guestFullName(guest) }));
+    return { people, couples };
   }
   @Get("availability") async availability(
     @Req() request: Request,
@@ -123,7 +131,7 @@ export class ReservationsController {
       bookingsQuery.getMany(),
     ]);
     const tables = allTables.filter((table) =>
-      /^Стіл (0[1-9]|1[0-4])$/.test(table.label),
+      /^Стіл (0[1-9]|1[0-8])$/.test(table.label),
     );
     return tables.map((table) => {
       const tableBookings = bookings.filter(
@@ -196,22 +204,8 @@ export class ReservationsController {
       throw new BadRequestException(
         "Вкажіть стіл, імена гостей та окреме місце для кожного.",
       );
-    const registeredNames = await this.db
-      .repo(Guest)
-      .find({ select: { displayName: true } });
-    const allowedNames = new Set(
-      registeredNames.map((guest) => guest.displayName.trim()),
-    );
-    if (
-      body.guestNames.some((name) => !allowedNames.has(name.trim())) ||
-      new Set(body.guestNames.map((name) => name.trim())).size !==
-        body.guestNames.length
-    )
-      throw new BadRequestException(
-        "Оберіть різних гостей зі списку зареєстрованих користувачів.",
-      );
-    const bookingGuests = await this.db.repo(Guest).find({ select: { id: true, displayName: true } });
-    assertCouplesTogether(body.guestNames!, bookingGuests, await guestCoupleMap(this.db));
+    const selectedGuests = await resolveReservationGuests(this.db, body.guestNames);
+    assertCouplesTogether(selectedGuests.guests.map((guest) => guest.id), await guestCoupleMap(this.db));
     try {
       const result = await this.db.dataSource.transaction(
         "SERIALIZABLE",
@@ -253,7 +247,7 @@ export class ReservationsController {
             startsAt: null,
             endsAt: null,
             guests: body.guests!,
-            guestNames: body.guestNames!.map((name) => name.trim()),
+            guestNames: selectedGuests.names,
             seatNumbers: body.seatNumbers!,
             status: ReservationStatus.CONFIRMED,
             note: body.note?.trim() || null,
@@ -325,22 +319,8 @@ export class ReservationsController {
       throw new BadRequestException(
         "Вкажіть стіл, імена гостей та окреме місце для кожного.",
       );
-    const registeredNames = await this.db
-      .repo(Guest)
-      .find({ select: { displayName: true } });
-    const allowedNames = new Set(
-      registeredNames.map((guest) => guest.displayName.trim()),
-    );
-    if (
-      body.guestNames.some((name) => !allowedNames.has(name.trim())) ||
-      new Set(body.guestNames.map((name) => name.trim())).size !==
-        body.guestNames.length
-    )
-      throw new BadRequestException(
-        "Оберіть різних гостей зі списку зареєстрованих користувачів.",
-      );
-    const bookingGuests = await this.db.repo(Guest).find({ select: { id: true, displayName: true } });
-    assertCouplesTogether(body.guestNames!, bookingGuests, await guestCoupleMap(this.db));
+    const selectedGuests = await resolveReservationGuests(this.db, body.guestNames);
+    assertCouplesTogether(selectedGuests.guests.map((guest) => guest.id), await guestCoupleMap(this.db));
     try {
       return await this.db.dataSource.transaction(
         "SERIALIZABLE",
@@ -376,7 +356,7 @@ export class ReservationsController {
           reservation.startsAt = null;
           reservation.endsAt = null;
           reservation.guests = body.guests!;
-          reservation.guestNames = body.guestNames!.map((name) => name.trim());
+          reservation.guestNames = selectedGuests.names;
           reservation.seatNumbers = body.seatNumbers!;
           reservation.status = ReservationStatus.CONFIRMED;
           reservation.note = body.note?.trim() || null;

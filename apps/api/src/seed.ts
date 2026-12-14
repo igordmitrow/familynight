@@ -8,15 +8,16 @@ import { postgresSsl } from './postgres-ssl.js';
 const source = new DataSource({ type: 'postgres', url: process.env.DATABASE_URL?.replace(/\?schema=public$/, ''), ssl: postgresSsl(), entities: ENTITIES, synchronize: false });
 const hash = (code: string) => createHash('sha256').update(code).digest('hex');
 
-async function upsertGuest(displayName: string, code: string) {
+async function upsertGuest(displayName: string, code: string, login: string) {
   const repo = source.getRepository(Guest); const accessCodeHash = hash(code);
   let guest = await repo.findOneBy({ accessCodeHash });
-  if (!guest) guest = repo.create({ displayName, accessCodeHash });
-  guest.displayName = displayName; guest.codeActive = true; return repo.save(guest);
+  if (!guest) guest = await repo.findOneBy({ login });
+  if (!guest) guest = repo.create({ login, displayName, accessCodeHash: null });
+  guest.login = login; guest.displayName = displayName; guest.accessCodeHash = null; guest.codeActive = true; return repo.save(guest);
 }
 async function main() {
   await source.initialize();
-  const guestOne = await upsertGuest('Демо Гостя', 'DEMO-ALINA'); const guestTwo = await upsertGuest('Демо Друг', 'DEMO-MAX');
+  const guestOne = await upsertGuest('Демо Гостя', 'DEMO-ALINA', 'demo-alina'); const guestTwo = await upsertGuest('Демо Друг', 'DEMO-MAX', 'demo-max');
   const assignments = source.getRepository(RiddleAssignment);
   for (const [guest, target, text] of [[guestOne, guestTwo, 'У нього є людина, з якою вони ділять усі найкращі родинні спогади.'], [guestTwo, guestOne, 'Знайди гостю, яка вже знає, як починається ця демо-загадка.']] as const) {
     let assignment = await assignments.findOneBy({ guestId: guest.id });
@@ -25,21 +26,23 @@ async function main() {
   }
   const menu = source.getRepository(MenuItem);
   const menuRows = [
-    { id: 'demo-menu-varenyky', name: 'Вареники з картоплею', description: 'Зі шкварками та сметаною', category: 'З кухні з любов’ю', priceCents: 16500, sortOrder: 1, allergens: ['глютен', 'молоко'] },
-    { id: 'demo-menu-borshch', name: 'Борщ український', description: 'З пампушкою та часниковим маслом', category: 'З кухні з любов’ю', priceCents: 18500, sortOrder: 2, allergens: ['глютен', 'молоко'] },
-    { id: 'demo-menu-cutlet', name: 'Котлета по-домашньому', description: 'З картопляним пюре', category: 'З кухні з любов’ю', priceCents: 21000, sortOrder: 3, allergens: ['глютен', 'яйця', 'молоко'] },
-    { id: 'demo-menu-honeycake', name: 'Медівник', description: 'Заварний крем, трішки дитинства', category: 'До кави', priceCents: 12500, sortOrder: 4, allergens: ['глютен', 'яйця', 'молоко', 'мед'] },
-    { id: 'demo-menu-cheesecake', name: 'Сирник родинний', description: 'З вишневим соусом', category: 'До кави', priceCents: 14500, sortOrder: 5, allergens: ['глютен', 'яйця', 'молоко'] },
+    { id: 'dinner-snack-borodinsky', name: 'Бородинський хліб із салом з кокоса', description: null, category: 'Закуски', priceCents: 0, sortOrder: 1, allergens: ['глютен', 'кокос'], location: 'DINING_HALL' },
+    { id: 'dinner-snack-salmon-canape', name: 'Канапка з лососем', description: null, category: 'Закуски', priceCents: 0, sortOrder: 2, allergens: ['риба', 'можливий глютен'], location: 'DINING_HALL' },
+    { id: 'dinner-snack-prosciutto-roll', name: 'Рол із прошуто, грушею та руколою', description: null, category: 'Закуски', priceCents: 0, sortOrder: 3, allergens: ['можливі молочні продукти'], location: 'DINING_HALL' },
+    { id: 'dinner-main-gnocchi-meatballs', name: 'Картопляні ньокі з мітболами та карамелізованими овочами', description: null, category: 'Основна страва', priceCents: 0, sortOrder: 4, allergens: ['можливий глютен', 'можливі яйця', 'можливі молочні продукти'], location: 'DINING_HALL' },
+    { id: 'dinner-dessert-mille-feuille', name: 'Мілфей', description: null, category: 'Десерт', priceCents: 0, sortOrder: 5, allergens: ['глютен', 'молочні продукти', 'яйця'], location: 'DINING_HALL' },
   ];
   for (const row of menuRows) await menu.save(menu.create({ ...(await menu.findOneBy({ id: row.id })), ...row }));
+  await menu.update(['demo-menu-varenyky', 'demo-menu-borshch', 'demo-menu-cutlet', 'demo-menu-honeycake', 'demo-menu-cheesecake'], { available: false });
   const cafe = source.getRepository(CafeTable); let cafeTable = await cafe.findOneBy({ qrToken: 'DEMO-QR-HALL-01' });
   if (!cafeTable) cafeTable = cafe.create({ id: 'demo-cafe-table-1', qrToken: 'DEMO-QR-HALL-01', label: 'Зала · стіл 1', zone: 'Велика зала' });
   cafeTable.label = 'Зала · стіл 1'; cafeTable.zone = 'Велика зала'; cafeTable.active = true; await cafe.save(cafeTable);
   const dining = source.getRepository(DiningTable);
-  const floorTables = [
-    ['demo-dining-table-1', 'Стіл 01'],
-    ...Array.from({ length: 13 }, (_, index) => [`dining-floor-${String(index + 2).padStart(2, '0')}`, `Стіл ${String(index + 2).padStart(2, '0')}`]),
-  ];
+  const newNumberByOldNumber = [6, 1, 2, 7, 8, 9, 10, 11, 12, 15, 16, 17, 13, 18, 14, 3, 4, 5];
+  const floorTables: [string, string][] = newNumberByOldNumber.map((newNumber, index) => [
+    index === 0 ? 'demo-dining-table-1' : `dining-floor-${String(index + 1).padStart(2, '0')}`,
+    `Стіл ${String(newNumber).padStart(2, '0')}`,
+  ]);
   for (const [id, label] of floorTables) {
     let table = await dining.findOneBy({ id });
     if (!table) table = dining.create({ id, label, capacity: 10 });

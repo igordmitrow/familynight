@@ -17,15 +17,17 @@ abstract class CuidEntity {
 
 @Entity({ name: 'Guest' })
 export class Guest extends CuidEntity {
+  @Column('text', { unique: true }) login!: string;
   @Column('text') displayName!: string;
   @Column('text', { nullable: true }) familyName!: string | null;
-  @Column('text', { unique: true }) accessCodeHash!: string;
+  @Column('text', { unique: true, nullable: true }) accessCodeHash!: string | null;
   @Column('integer', { default: 1 }) codeVersion!: number;
   @Column('boolean', { default: true }) codeActive!: boolean;
   @CreateDateColumn({ type: 'timestamp' }) createdAt!: Date;
   @OneToOne(() => RiddleAssignment, (a) => a.guest) assignment?: RiddleAssignment | null;
   @OneToMany(() => GuestCoupleMember, (member) => member.guest) coupleMemberships?: GuestCoupleMember[];
   @OneToMany(() => PhotoSubmission, (p) => p.guest) submissions?: PhotoSubmission[];
+  @OneToMany(() => PhotoLike, (like) => like.guest) photoLikes?: PhotoLike[];
   @OneToMany(() => Reservation, (r) => r.guest) reservations?: Reservation[];
   @OneToMany(() => Order, (o) => o.guest) orders?: Order[];
   @OneToMany(() => GuestSession, (s) => s.guest) sessions?: GuestSession[];
@@ -103,14 +105,26 @@ export class RiddleAssignment extends CuidEntity {
 @Index(['status', 'submittedAt'])
 export class PhotoSubmission extends CuidEntity {
   @Column('text') guestId!: string;
-  @Column('text') assignmentId!: string;
+  @Column('text', { nullable: true }) assignmentId!: string | null;
   @Column('text') objectKey!: string;
   @Column('text', { nullable: true }) caption!: string | null;
   @Column({ type: 'enum', enum: PhotoStatus, enumName: 'PhotoStatus', default: PhotoStatus.PENDING }) status!: PhotoStatus;
   @CreateDateColumn({ type: 'timestamp' }) submittedAt!: Date;
   @Column('timestamp', { nullable: true }) reviewedAt!: Date | null;
   @ManyToOne(() => Guest, (g) => g.submissions) @JoinColumn({ name: 'guestId' }) guest!: Guest;
-  @ManyToOne(() => RiddleAssignment, (a) => a.submissions) @JoinColumn({ name: 'assignmentId' }) assignment!: RiddleAssignment;
+  @ManyToOne(() => RiddleAssignment, (a) => a.submissions, { nullable: true }) @JoinColumn({ name: 'assignmentId' }) assignment!: RiddleAssignment | null;
+  @OneToMany(() => PhotoLike, (like) => like.photo) likes?: PhotoLike[];
+}
+
+@Entity({ name: 'PhotoLike' })
+@Index(['photoId', 'guestId'], { unique: true })
+@Index(['guestId'])
+export class PhotoLike extends CuidEntity {
+  @Column('text') photoId!: string;
+  @Column('text') guestId!: string;
+  @CreateDateColumn({ type: 'timestamp' }) createdAt!: Date;
+  @ManyToOne(() => PhotoSubmission, (photo) => photo.likes, { onDelete: 'CASCADE' }) @JoinColumn({ name: 'photoId' }) photo!: PhotoSubmission;
+  @ManyToOne(() => Guest, (guest) => guest.photoLikes, { onDelete: 'CASCADE' }) @JoinColumn({ name: 'guestId' }) guest!: Guest;
 }
 
 @Entity({ name: 'CafeTable' })
@@ -129,6 +143,10 @@ export class MenuItem extends CuidEntity {
   @Column('text') category!: string;
   @Column('integer') priceCents!: number;
   @Column('text', { array: true, nullable: true }) allergens!: string[] | null;
+  @Column('text', { default: 'DINING_HALL' }) location!: string;
+  @Column('text', { nullable: true }) limitGroup!: string | null;
+  @Column('integer', { default: 1 }) limitUnits!: number;
+  @Column('integer', { nullable: true }) perPersonLimit!: number | null;
   @Column('boolean', { default: true }) available!: boolean;
   @Column('integer', { default: 0 }) sortOrder!: number;
   @OneToMany(() => OrderItem, (i) => i.menuItem) orderItems?: OrderItem[];
@@ -212,4 +230,4 @@ export class VenueMap {
   @Column('text', { nullable: true }) description!: string | null;
 }
 
-export const ENTITIES = [Guest, GuestSession, PushSubscription, StaffUser, GuestCouple, GuestCoupleMember, RiddleAssignment, PhotoSubmission, CafeTable, MenuItem, Order, OrderItem, DiningTable, Reservation, ScheduleItem, CafeHours, VenueMap];
+export const ENTITIES = [Guest, GuestSession, PushSubscription, StaffUser, GuestCouple, GuestCoupleMember, RiddleAssignment, PhotoSubmission, PhotoLike, CafeTable, MenuItem, Order, OrderItem, DiningTable, Reservation, ScheduleItem, CafeHours, VenueMap];
