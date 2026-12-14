@@ -4,7 +4,7 @@ export class SharedCoupleAssignments1000000000006 implements MigrationInterface 
   name = 'SharedCoupleAssignments1000000000006';
 
   async up(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`ALTER TABLE "RiddleAssignment" ADD COLUMN "ownerCoupleId" text NULL REFERENCES "GuestCouple"("id") ON DELETE RESTRICT`);
+    await queryRunner.query(`ALTER TABLE "RiddleAssignment" ADD COLUMN IF NOT EXISTS "ownerCoupleId" text NULL REFERENCES "GuestCouple"("id") ON DELETE RESTRICT`);
     const ranked = `
       WITH ranked AS (
         SELECT cm."coupleId", a."id" AS assignment_id,
@@ -29,7 +29,7 @@ export class SharedCoupleAssignments1000000000006 implements MigrationInterface 
       SET "ownerCoupleId" = ranked."coupleId"
       FROM ranked
       WHERE a."id" = ranked.assignment_id AND ranked.position = 1`);
-    await queryRunner.query(`CREATE UNIQUE INDEX "UQ_RiddleAssignment_ownerCoupleId" ON "RiddleAssignment" ("ownerCoupleId") WHERE "ownerCoupleId" IS NOT NULL`);
+    await queryRunner.query(`CREATE UNIQUE INDEX IF NOT EXISTS "UQ_RiddleAssignment_ownerCoupleId" ON "RiddleAssignment" ("ownerCoupleId") WHERE "ownerCoupleId" IS NOT NULL`);
   }
 
   async down(queryRunner: QueryRunner): Promise<void> {

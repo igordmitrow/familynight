@@ -43,7 +43,7 @@
    - `PUBLIC_SITE_URL=https://familynight2027.com`
    - `ORGANIZER_API_KEY` — довгий випадковий секрет
    - `TELEGRAM_BOT_TOKEN` та `TELEGRAM_STORAGE_CHAT_ID` для завантаження фото
-3. Для нової порожньої БД одноразово створіть базову схему командою `heroku run npm run db:sync --workspace @family-night/api -a family-night`. Вона створює таблиці за TypeORM entities і не додає демо-даних; `db:seed` запускайте окремо, лише якщо потрібні тестові записи. Поточні файли в `src/migrations` — інкрементальні й очікують наявну базову схему, тому `db:migrate` не може ініціалізувати чисту БД. Після початкової синхронізації не запускайте `db:sync` повторно для production; перед подальшими змінами схеми створюйте контрольовані міграції.
+3. Для нової порожньої БД одноразово створіть схему за актуальними TypeORM entities командою `heroku run npm run db:sync --workspace @family-night/api -a family-night`. Вона не додає демо-даних; `db:seed` запускайте окремо, лише якщо потрібні тестові записи. Після цього запустіть `heroku run npm run db:migrate --workspace @family-night/api -a family-night`, щоб застосувати відсутні обмеження та міграції даних. Не запускайте `db:sync` повторно для production; надалі схему змінюйте контрольованими міграціями.
 4. Додайте `api.familynight2027.com` як custom domain Heroku, налаштуйте DNS CNAME за ціллю, яку покаже Heroku, і перевірте HTTPS на `https://api.familynight2027.com/`.
 
 Heroku filesystem ефемерний: локальні фото й кеш можуть зникнути під час перезапуску. Для фото налаштуйте Telegram-зберігання й постійне сховище для кешу або S3-сумісне сховище перед реальним використанням.

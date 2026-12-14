@@ -4,10 +4,10 @@ export class IndependentGuestCouples1000000000005 implements MigrationInterface 
   name = 'IndependentGuestCouples1000000000005';
 
   async up(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`CREATE TABLE "GuestCouple" ("id" text PRIMARY KEY, "createdAt" timestamp NOT NULL DEFAULT now())`);
-    await queryRunner.query(`CREATE TABLE "GuestCoupleMember" ("id" text PRIMARY KEY, "coupleId" text NOT NULL REFERENCES "GuestCouple"("id") ON DELETE CASCADE, "guestId" text NOT NULL UNIQUE REFERENCES "Guest"("id") ON DELETE CASCADE)`);
-    await queryRunner.query(`CREATE INDEX "IDX_GuestCoupleMember_coupleId" ON "GuestCoupleMember" ("coupleId")`);
-    await queryRunner.query(`ALTER TABLE "RiddleAssignment" ADD COLUMN "targetCoupleId" text NULL REFERENCES "GuestCouple"("id") ON DELETE RESTRICT`);
+    await queryRunner.query(`CREATE TABLE IF NOT EXISTS "GuestCouple" ("id" text PRIMARY KEY, "createdAt" timestamp NOT NULL DEFAULT now())`);
+    await queryRunner.query(`CREATE TABLE IF NOT EXISTS "GuestCoupleMember" ("id" text PRIMARY KEY, "coupleId" text NOT NULL REFERENCES "GuestCouple"("id") ON DELETE CASCADE, "guestId" text NOT NULL UNIQUE REFERENCES "Guest"("id") ON DELETE CASCADE)`);
+    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "IDX_GuestCoupleMember_coupleId" ON "GuestCoupleMember" ("coupleId")`);
+    await queryRunner.query(`ALTER TABLE "RiddleAssignment" ADD COLUMN IF NOT EXISTS "targetCoupleId" text NULL REFERENCES "GuestCouple"("id") ON DELETE RESTRICT`);
 
     const eligiblePairs = `
       WITH raw_pairs AS (
