@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowLeft,
@@ -37,6 +37,8 @@ type GuestProfile = {
   firstName: string;
   familyName: string | null;
   displayName: string;
+  riddleUnlocked: boolean;
+  riddleUnlockAt: string;
   assignment: {
     id: string;
     riddleText: string;
@@ -103,7 +105,7 @@ type StaffOrder = {
   id: string;
   guestName: string;
   tableLabel: string | null;
-  source: "QR" | "WAITER";
+  source: "QR" | "WAITER" | "WEBSITE";
   status: string;
   note: string | null;
   createdAt: string;
@@ -231,6 +233,23 @@ const menuLocations = [
   { key: "GUEST_CENTER" as const, title: "Кафе в Гостьовому центрі", time: "Субота · 11:00–16:00", description: "Затишне місце, щоб поспілкуватися й перекусити." },
   { key: "DINING_HALL" as const, title: "Їдальня", time: "Субота · 17:00–21:00", description: "Основна частина вечора — спільна вечеря та програма." },
 ];
+const missionHints = [
+  "Твоя загадка має ім'я та обличчя. Озирнись навколо — час знайти людину з іншого покоління! 😉",
+  "Час познайомитися з іншим поколінням! Знайди людину, яку тобі загадали",
+  "Різні покоління — одна цікава зустріч. Знайди свого загадкового знайомого!",
+  "У кожній загадці є зачіпка. Поділися нею з гостями — раптом хтось одразу впізнає цю історію.",
+  "Можливо, відповідь знає хтось із родини. Розкажи йому деталь із загадки — і слухай уважно!",
+  "Різниця у віці — лише одна з підказок. Решту допоможе відкрити коротке знайомство.",
+  "Придивись до гостей навколо — інколи одна спільна деталь допомагає знайти знайомого з іншого покоління.",
+];
+const RIDDLE_UNLOCK_AT = new Date("2026-12-19T11:00:00+02:00").getTime();
+const DINING_MENU_PHOTOS: Record<string, { src: string; alt: string }> = {
+  "dinner-snack-borodinsky": { src: "/dining-borodinsky.jpg", alt: "Бородинський хліб із салом з кокоса" },
+  "dinner-snack-salmon-canape": { src: "/dining-salmon-canape.jpg", alt: "Канапка з лососем та огірком" },
+  "dinner-snack-prosciutto-roll": { src: "/prosciutto-pear-arugula.jpg", alt: "Рол із прошуто, грушею та руколою з фісташками" },
+  "dinner-main-gnocchi-meatballs": { src: "/dining-gnocchi-meatballs.jpg", alt: "Картопляні ньокі з мітболами та овочами" },
+  "dinner-dessert-mille-feuille": { src: "/dining-mille-feuille.jpg", alt: "Мілфей із кремом, полуницею та лохиною" },
+};
 const STAFF_KEY_STORAGE = "familynight-staff-key";
 
 function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
@@ -667,7 +686,7 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
           <div className="staff-order-head">
             <div>
               <span className="staff-source">
-                {order.source === "QR" ? "QR · ЗАЛА" : "ОФІЦІАНТ"}
+                {order.source === "QR" ? "QR · ЗАЛА" : order.source === "WEBSITE" ? `САЙТ · ${order.tableLabel === "Гостьовий центр" ? "КАФЕ" : "ЇДАЛЬНЯ"}` : "ОФІЦІАНТ"}
               </span>
               <h3>
                 {order.tableLabel || "Стіл"} <i>·</i> {order.guestName}
@@ -1493,8 +1512,10 @@ function App() {
           : null;
   const [guest, setGuest] = useState(false);
   const [profile, setProfile] = useState<GuestProfile | null>(null);
+  const [riddleUnlocked, setRiddleUnlocked] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
+  const loginInputRef = useRef<HTMLInputElement>(null);
   const [trailerOpen, setTrailerOpen] = useState(false);
   const [publicMenuOpen, setPublicMenuOpen] = useState(false);
   const [menuLocationView, setMenuLocationView] = useState<"GUEST_CENTER" | "DINING_HALL">("GUEST_CENTER");
@@ -1506,6 +1527,7 @@ function App() {
       ? "orders"
       : "mission",
   );
+  const [missionHintIndex, setMissionHintIndex] = useState(() => Math.floor(Math.random() * missionHints.length));
   const [fileName, setFileName] = useState("");
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoSent, setPhotoSent] = useState(false);
@@ -1522,6 +1544,14 @@ function App() {
   const [galleryLikePending, setGalleryLikePending] = useState<Set<string>>(() => new Set());
   const [downloadingLikedPhotos, setDownloadingLikedPhotos] = useState(false);
   const [guestOrders, setGuestOrders] = useState<GuestOrder[]>([]);
+  const [menuCart, setMenuCart] = useState<Record<string, number>>({});
+  const [orderLimits, setOrderLimits] = useState<Record<string, number> | null>(null);
+  const [orderLimitsError, setOrderLimitsError] = useState("");
+  const [orderLimitsRetry, setOrderLimitsRetry] = useState(0);
+  const [orderNote, setOrderNote] = useState("");
+  const [orderSending, setOrderSending] = useState(false);
+  const [orderSubmitError, setOrderSubmitError] = useState("");
+  const [reservationRequired, setReservationRequired] = useState(false);
   const [ordersError, setOrdersError] = useState("");
   const [catalog, setCatalog] = useState<ApiMenuItem[] | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(true);
@@ -1537,6 +1567,7 @@ function App() {
   const [mapLoading, setMapLoading] = useState(true);
   const [selectedTable, setSelectedTable] = useState("");
   const [selectedMapTable, setSelectedMapTable] = useState<string | null>(null);
+  const [diningMapView, setDiningMapView] = useState<"map" | "list">("map");
   const [seatAssignments, setSeatAssignments] = useState<Record<number, number>>({});
   const [selectedGuestIndex, setSelectedGuestIndex] = useState(0);
   const [bookingError, setBookingError] = useState("");
@@ -1547,7 +1578,44 @@ function App() {
   } | null>(null);
   const [mobileMenu, setMobileMenu] = useState(false);
 
+  useEffect(() => {
+    if (!loginOpen) return;
+    const viewport = window.visualViewport;
+    const syncLoginViewport = () => {
+      document.documentElement.style.setProperty("--login-vheight", `${viewport?.height ?? window.innerHeight}px`);
+      document.documentElement.style.setProperty("--login-vtop", `${viewport?.offsetTop ?? 0}px`);
+    };
+    syncLoginViewport();
+    const focusTimer = window.setTimeout(() => loginInputRef.current?.scrollIntoView({ block: "center", behavior: "smooth" }), 250);
+    viewport?.addEventListener("resize", syncLoginViewport);
+    viewport?.addEventListener("scroll", syncLoginViewport);
+    window.addEventListener("resize", syncLoginViewport);
+    return () => {
+      window.clearTimeout(focusTimer);
+      viewport?.removeEventListener("resize", syncLoginViewport);
+      viewport?.removeEventListener("scroll", syncLoginViewport);
+      window.removeEventListener("resize", syncLoginViewport);
+      document.documentElement.style.removeProperty("--login-vheight");
+      document.documentElement.style.removeProperty("--login-vtop");
+    };
+  }, [loginOpen]);
+
   const menuSource = catalog ?? [];
+  const cartLimitUnits = Object.entries(menuCart).reduce<Record<string, number>>((totals, [itemId, quantity]) => {
+    const item = menuSource.find((entry) => entry.id === itemId);
+    if (item?.limitGroup) totals[item.limitGroup] = (totals[item.limitGroup] ?? 0) + quantity * (item.limitUnits ?? 1);
+    return totals;
+  }, {});
+  const limitRemaining = (item: ApiMenuItem) => item.limitGroup && item.perPersonLimit
+    ? orderLimits === null ? null : Math.max(0, item.perPersonLimit - (orderLimits[item.limitGroup] ?? 0) - (cartLimitUnits[item.limitGroup] ?? 0))
+    : null;
+  function openMissionTab() {
+    if (tab !== "mission") setMissionHintIndex((current) => {
+      const next = Math.floor(Math.random() * (missionHints.length - 1));
+      return next >= current ? next + 1 : next;
+    });
+    setTab("mission");
+  }
   const displayMenus = menuLocations.map((location) => ({
     ...location,
     groups: Array.from(new Set(menuSource.filter((item) => (item.location ?? "DINING_HALL") === location.key).map((item) => item.category))).map((category) => ({
@@ -1590,12 +1658,45 @@ function App() {
         if (response.ok) {
           const data = (await response.json()) as GuestProfile;
           setProfile(data);
+          setRiddleUnlocked(data.riddleUnlocked);
           setBookingNames((current) => current.length === 1 && !current[0] ? [guestFullName(data)] : current);
           setGuest(true);
         }
       })
       .catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    if (!guest || riddleUnlocked) return;
+    let active = true;
+    let timer = 0;
+    const refreshAtRelease = async () => {
+      const delay = RIDDLE_UNLOCK_AT - Date.now();
+      if (delay > 0) {
+        timer = window.setTimeout(refreshAtRelease, delay);
+        return;
+      }
+      try {
+        const response = await fetch(`${API}/auth/guest/me`, { credentials: "include" });
+        if (response.ok) {
+          const data = await response.json() as GuestProfile;
+          if (active && data.riddleUnlocked) {
+            setProfile(data);
+            setRiddleUnlocked(true);
+            return;
+          }
+        }
+      } catch {
+        // Retry shortly if the API is briefly unavailable at release time.
+      }
+      if (active) timer = window.setTimeout(refreshAtRelease, 15000);
+    };
+    void refreshAtRelease();
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [guest, riddleUnlocked]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -1759,6 +1860,24 @@ function App() {
   }, [guest, tab]);
 
   useEffect(() => {
+    if (!guest || tab !== "menu") return;
+    let active = true;
+    setOrderLimits(null);
+    setOrderLimitsError("");
+    void fetch(`${API}/orders/limits`, { credentials: "include" })
+      .then(async (response) => {
+        const data = await response.json() as Record<string, number> & { message?: string };
+        if (!response.ok) throw new Error(data.message || "Не вдалося перевірити використані ліміти.");
+        if (active) setOrderLimits(data);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setOrderLimitsError(err instanceof Error ? err.message : "Не вдалося перевірити використані ліміти.");
+      });
+    return () => { active = false; };
+  }, [guest, tab, orderLimitsRetry]);
+
+  useEffect(() => {
     if (!guest || tab !== "reservation") return;
     let active = true;
     void fetch(`${API}/reservations/guests`, { credentials: "include" })
@@ -1813,6 +1932,7 @@ function App() {
             "Не вдалося увійти. Перевірте логін або зверніться до організатора.",
         );
       setProfile(data as GuestProfile);
+      setRiddleUnlocked((data as GuestProfile).riddleUnlocked);
       setBookingNames([guestFullName(data as GuestProfile)]);
       setGuest(true);
       setLoginOpen(false);
@@ -1835,6 +1955,7 @@ function App() {
 
   function returnHome() {
     setGuest(false);
+    setRiddleUnlocked(false);
     setFileName("");
     setMobileMenu(false);
     window.scrollTo(0, 0);
@@ -1934,6 +2055,36 @@ function App() {
       setBookingError(err instanceof Error ? err.message : "Не вдалося завантажити схему столів.");
     } finally {
       setMapLoading(false);
+    }
+  }
+
+  async function submitWebsiteOrder() {
+    if (!riddleUnlocked) {
+      setOrderSubmitError("Самостійне замовлення на сайті відкриється 19 грудня об 11:00.");
+      return;
+    }
+    const items = Object.entries(menuCart).filter(([, quantity]) => quantity > 0).map(([menuItemId, quantity]) => ({ menuItemId, quantity }));
+    if (!items.length) return;
+    setOrderSending(true);
+    setOrderSubmitError("");
+    setReservationRequired(false);
+    try {
+      const response = await fetch(`${API}/orders/website`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ location: menuLocationView, note: orderNote, items }),
+      });
+      const data = await response.json() as { message?: string };
+      if (!response.ok) {
+        if (data.message === "Щоб замовити з меню їдальні, спершу забронюйте місце.") setReservationRequired(true);
+        throw new Error(typeof data.message === "string" ? data.message : "Не вдалося оформити замовлення.");
+      }
+      setMenuCart({});
+      setOrderNote("");
+      setTab("orders");
+    } catch (err) {
+      setOrderSubmitError(err instanceof Error ? err.message : "Сервер наразі недоступний.");
+    } finally {
+      setOrderSending(false);
     }
   }
 
@@ -2048,7 +2199,9 @@ function App() {
           credentials: "include",
         });
         if (response.ok) {
-          setProfile((await response.json()) as GuestProfile);
+          const data = await response.json() as GuestProfile;
+          setProfile(data);
+          setRiddleUnlocked(data.riddleUnlocked);
           setGuest(true);
           return;
         }
@@ -2308,7 +2461,7 @@ function App() {
             <div className="side-label">ТВОЯ ЗУСТРІЧ</div>
             <button
               className={tab === "mission" ? "side-link active" : "side-link"}
-              onClick={() => setTab("mission")}
+              onClick={openMissionTab}
             >
               <Sparkles size={17} /> Твоє завдання
               {tab === "mission" && <span className="side-dot" />}
@@ -2368,20 +2521,26 @@ function App() {
           </aside>
           <main className="guest-main">
             <header className="guest-header">
-              <div className="mobile-brand">
+              <div className="mobile-brand wordmark" aria-label="Сімейний вечір">
                 <span className="mark">
-                  <Heart size={15} fill="currentColor" />
-                </span>{" "}
-                сімейний вечір
+                  <img src={appPath("logo-generation.png")} alt="" />
+                </span>
+                <span>
+                  сімейний
+                  <br />
+                  <i>вечір</i>
+                </span>
               </div>
               <span className="guest-date">СУБОТА · ДЕНЬ ЗУСТРІЧІ</span>
-              <span className="guest-account-name">{profile?.firstName} {profile?.familyName}</span>
-              <button
-                className="avatar"
-                title={profile ? `${profile.firstName} ${profile.familyName ?? ""}`.trim() : "Гість"}
-              >
-                {profile?.displayName?.slice(0, 1) ?? "Г"}
-              </button>
+              <div className="guest-account">
+                <span className="guest-account-name">{profile?.firstName} {profile?.familyName}</span>
+                <button
+                  className="avatar"
+                  title={profile ? `${profile.firstName} ${profile.familyName ?? ""}`.trim() : "Гість"}
+                >
+                  {profile?.displayName?.slice(0, 1) ?? "Г"}
+                </button>
+              </div>
             </header>
             <nav
               className="guest-mobile-nav"
@@ -2393,7 +2552,7 @@ function App() {
               </button>
               <button
                 className={tab === "mission" ? "active" : ""}
-                onClick={() => setTab("mission")}
+                onClick={openMissionTab}
               >
                 <Sparkles size={15} />
                 Завдання
@@ -2442,7 +2601,27 @@ function App() {
               </button>
             </nav>
             <div className="guest-content" key={tab}>
-              {tab === "mission" && (
+              {tab === "mission" && !riddleUnlocked && (
+                <section className="riddle-waiting">
+                  <div className="riddle-waiting-icon"><LockKeyhole size={24} /></div>
+                  <div className="section-kicker">ТВОЄ ОСОБИСТЕ ЗАВДАННЯ</div>
+                  <h1>Загадка відкриється <em>19 грудня об 11:00.</em></h1>
+                  <div className="riddle-waiting-explainer">
+                    <div className="riddle-waiting-explainer-heading"><Sparkles size={15} /><span>ЩО ТАКЕ ЗАГАДКА</span></div>
+                    <p>Це коротка загадка про людину або пару з іншого покоління. Знайди їх на вечорі, познайомся, а потім надішли спільне фото.</p>
+                  </div>
+                  <div className="riddle-waiting-before">
+                    <div className="section-kicker">А ДО ТОГО ЧАСУ</div>
+                    <p>Переглянь меню й програму або забронюй місце в їдальні.</p>
+                  </div>
+                  <div className="riddle-waiting-actions">
+                    <button type="button" onClick={() => setTab("menu")}><Coffee size={18} /> Меню <ArrowRight size={16} /></button>
+                    <button type="button" onClick={() => setTab("program")}><Clock3 size={18} /> Програма <ArrowRight size={16} /></button>
+                    <button type="button" onClick={() => setTab("reservation")}><CalendarDays size={18} /> Забронювати стіл <ArrowRight size={16} /></button>
+                  </div>
+                </section>
+              )}
+              {tab === "mission" && riddleUnlocked && (
                 <>
                   <div className="welcome-line">
                     <div>
@@ -2464,7 +2643,6 @@ function App() {
                     {!hasSolvedRiddle && <article className="riddle-card">
                       <div className="riddle-top">
                         <span>ЗНАЙДИ СВОЮ ЛЮДИНУ</span>
-                        <span>№ 01</span>
                       </div>
                       <div className="shadow-portrait" role="img" aria-label={profile?.assignment?.targetKind === "COUPLE" ? "Силуети чоловіка та жінки" : "Силует однієї людини"}>
                         <div className="portrait-halo" />
@@ -2643,10 +2821,7 @@ function App() {
                       </div>
                       {!hasSolvedRiddle && <div className="hint-card">
                         <span>МАЛЕНЬКА ПІДКАЗКА</span>
-                        <p>
-                          Подивись на фотозони в головній залі — одна з них має
-                          щось спільне з твоєю загадкою.
-                        </p>
+                        <p aria-live="polite">{missionHints[missionHintIndex]}</p>
                         <Sparkles size={17} />
                       </div>}
                     </div>
@@ -2801,7 +2976,7 @@ function App() {
                   )}
                   <div className="menu-location-switch" role="group" aria-label="Оберіть місце меню">
                     {menuLocations.map((location) => (
-                      <button type="button" key={location.key} aria-pressed={menuLocationView === location.key} className={menuLocationView === location.key ? "active" : ""} onClick={() => setMenuLocationView(location.key)}>
+                      <button type="button" key={location.key} aria-pressed={menuLocationView === location.key} className={menuLocationView === location.key ? "active" : ""} onClick={() => { if (menuLocationView !== location.key) setMenuCart({}); setMenuLocationView(location.key); setOrderSubmitError(""); setReservationRequired(false); }}>
                         <span>{location.title}</span><small>{location.time.replace("Субота · ", "")}</small>
                       </button>
                     ))}
@@ -2815,8 +2990,9 @@ function App() {
                           <p>{location.description}</p>
                           <div className="menu-order-note">
                             {location.key === "GUEST_CENTER" ? <Coffee size={15} /> : <Utensils size={15} />}
-                            <span>{location.key === "GUEST_CENTER" ? "Замовлення приймає персонал" : "Замовлення через QR-код за столом"}</span>
+                            <span>{riddleUnlocked ? "Обери страви й замов самостійно через сайт" : "Меню доступне для перегляду"}</span>
                           </div>
+                          {riddleUnlocked && orderLimitsError && location.key === "GUEST_CENTER" && <div className="load-error" role="alert"><span>{orderLimitsError}</span><button type="button" onClick={() => setOrderLimitsRetry((value) => value + 1)}>Оновити ліміти</button></div>}
                         </div>
                         {location.key === "GUEST_CENTER" && (
                           <div className="guest-center-menu">
@@ -2830,22 +3006,53 @@ function App() {
                             </div>
                           </div>
                         )}
-                        {location.groups.length > 0 ? location.groups.map((group) => (
-                          <section className="menu-group" key={group.category}>
+                        {location.groups.length > 1 && <nav className="menu-category-nav" aria-label="Перейти до категорії меню">
+                          {location.groups.map((group, groupIndex) => <a key={group.category} href={`#menu-category-${location.key}-${groupIndex}`}>{group.category}</a>)}
+                        </nav>}
+                        {location.groups.length > 0 ? location.groups.map((group, groupIndex) => (
+                          <section className="menu-group" id={`menu-category-${location.key}-${groupIndex}`} key={group.category}>
                             <h3>{group.category}</h3>
                             {group.items.map((item) => (
-                              <div className="menu-row" key={item.id}>
+                              <div className={`menu-row orderable-menu-row${DINING_MENU_PHOTOS[item.id] ? " has-menu-photo" : ""}`} key={item.id}>
+                                {DINING_MENU_PHOTOS[item.id] && (
+                                  <img
+                                    className="menu-item-photo"
+                                    src={DINING_MENU_PHOTOS[item.id].src}
+                                    alt={DINING_MENU_PHOTOS[item.id].alt}
+                                    loading="lazy"
+                                  />
+                                )}
                                 <div>
                                   <strong>{item.name}</strong>
                                   <span>{item.description}</span>
                                   <small className="menu-allergen-info">{allergenInfo(item.allergens)}</small>
+                                  {riddleUnlocked && item.limitGroup && item.perPersonLimit && <small className="menu-limit-info">{orderLimits === null ? "Перевіряємо залишок ліміту…" : `Залишок ліміту: ${limitRemaining(item)}`}</small>}
                                 </div>
+                                {riddleUnlocked && <div className="menu-item-order">
+                                  <div className="menu-quantity-control" aria-label={`Кількість: ${item.name}`}>
+                                    <button type="button" aria-label={`Прибрати ${item.name}`} disabled={!riddleUnlocked || !menuCart[item.id]} onClick={() => setMenuCart((current) => { const next = { ...current }; if ((next[item.id] ?? 0) <= 1) delete next[item.id]; else next[item.id] -= 1; return next; })}>−</button>
+                                    <span>{menuCart[item.id] ?? 0}</span>
+                                    <button type="button" aria-label={`Додати ${item.name}`} disabled={!riddleUnlocked || Boolean(item.limitGroup && item.perPersonLimit && (limitRemaining(item) === null || limitRemaining(item)! < (item.limitUnits ?? 1)))} onClick={() => setMenuCart((current) => ({ ...current, [item.id]: Math.min(20, (current[item.id] ?? 0) + 1) }))}>+</button>
+                                  </div>
+                                </div>}
                               </div>
                             ))}
                           </section>
                         )) : location.key === "DINING_HALL" && !catalogLoading && !catalogError ? (
                           <p className="menu-location-empty">Меню їдальні скоро з’явиться.</p>
                         ) : null}
+                        {Object.values(menuCart).some((quantity) => quantity > 0) && (
+                          <section className="website-order-card" aria-label="Кошик">
+                            <div className="website-order-heading"><div><span className="section-kicker">САМООБСЛУГОВУВАННЯ</span><h3>Твоє замовлення</h3></div><strong>{Object.values(menuCart).reduce((sum, quantity) => sum + quantity, 0)} позицій</strong></div>
+                            <ul>{Object.entries(menuCart).filter(([, quantity]) => quantity > 0).map(([id, quantity]) => { const item = menuSource.find((entry) => entry.id === id); return item ? <li key={id}><span>{quantity} × {item.name}</span></li> : null; })}</ul>
+                            <label className="website-order-note">Побажання до замовлення<textarea value={orderNote} maxLength={500} onChange={(event) => setOrderNote(event.target.value)} placeholder="За бажанням" /></label>
+                            {menuLocationView === "DINING_HALL" && <p className="website-order-hint">Замовлення прив’яжеться до столу з твого бронювання.</p>}
+                            {orderSubmitError && <div className="form-error" role="alert">{orderSubmitError}</div>}
+                            {reservationRequired && <button className="button button-outline website-booking-link" type="button" onClick={() => { setTab("reservation"); setBookingError(""); void loadDiningMap(); }}>Перейти до бронювання столу</button>}
+                            <button className="button button-dark website-submit" type="button" disabled={!riddleUnlocked || orderSending} onClick={() => void submitWebsiteOrder()}>{orderSending ? "Надсилаємо…" : "Підтвердити замовлення"}</button>
+                          </section>
+                        )}
+                        {!riddleUnlocked && <p className="website-order-unavailable" role="status">Самостійне замовлення на сайті відкриється 19 грудня об 11:00.</p>}
                       </section>
                     ))}
                   </div>
@@ -2856,7 +3063,7 @@ function App() {
                   <div className="welcome-line">
                     <div>
                       <div className="section-kicker">
-                        ТВОЇ ПОКУПКИ У КАВ’ЯРНІ
+                        ІСТОРІЯ ЗАМОВЛЕНЬ
                       </div>
                       <h1>
                         Мої <em>замовлення.</em>
@@ -2888,7 +3095,9 @@ function App() {
                               <span className="section-kicker">
                                 {order.source === "QR"
                                   ? "ЗАМОВЛЕННЯ ЗА QR"
-                                  : "ЗАМОВЛЕННЯ ВІД ОФІЦІАНТА"}
+                                  : order.source === "WEBSITE"
+                                    ? "ЗАМОВЛЕННЯ ЧЕРЕЗ САЙТ"
+                                    : "ЗАМОВЛЕННЯ ВІД ОФІЦІАНТА"}
                               </span>
                               <h2>{order.tableLabel || "Кав’ярня"}</h2>
                             </div>
@@ -2947,13 +3156,18 @@ function App() {
                   {reservationDone && (
                     <div className="booking-success">
                       <Check size={22} />
-                      <div>
+                      <div className="booking-success-copy">
                         <strong>Стіл заброньовано</strong>
                         <span>{reservationDone.table}</span>
                       </div>
-                      <button onClick={() => { setReservationDone(null); setSelectedTable(""); setSeatAssignments({}); }}>
-                        Закрити
-                      </button>
+                      <div className="booking-success-actions">
+                        {Object.values(menuCart).some((quantity) => quantity > 0) && <button className="button button-dark" type="button" onClick={() => { setReservationDone(null); setMenuLocationView("DINING_HALL"); setReservationRequired(false); setTab("menu"); }}>
+                          Повернутися до замовлення
+                        </button>}
+                        <button className="booking-success-dismiss" type="button" onClick={() => { setReservationDone(null); setSelectedTable(""); setSeatAssignments({}); }}>
+                          Закрити
+                        </button>
+                      </div>
                     </div>
                   )}
                       <div className="booking-card">
@@ -3022,8 +3236,12 @@ function App() {
                             <span><i className="legend-partial" /> Частково зайнятий</span>
                             <span><i className="legend-full" /> Усі місця зайняті</span>
                           </div>
-                          <p className="dining-map-hint">Схема доступна одразу. Оберіть стіл, потім призначте кожній людині конкретне місце.</p>
-                          <div className="floorplan-viewport">
+                          <p className="dining-map-hint">Оберіть вільний стіл на схемі, потім призначте кожній людині конкретне місце. За бажанням можна перемкнутися на список.</p>
+                          <div className="dining-map-view-switch" role="group" aria-label="Спосіб вибору столу">
+                            <button type="button" className={diningMapView === "map" ? "active" : ""} aria-pressed={diningMapView === "map"} onClick={() => setDiningMapView("map")}>Схема зали</button>
+                            <button type="button" className={diningMapView === "list" ? "active" : ""} aria-pressed={diningMapView === "list"} onClick={() => setDiningMapView("list")}>Список столів</button>
+                          </div>
+                          {diningMapView === "map" ? <div className="floorplan-viewport">
                             <div className="floorplan-room">
                               <svg className="floorplan-walls" viewBox="0 0 100 1000" preserveAspectRatio="none" aria-hidden="true">
                                 <path d="M0 0H100V1000H0V720H26V320H0V0" />
@@ -3060,7 +3278,24 @@ function App() {
                               <span className="floor-entry-label floor-entry-middle"><ArrowRight size={13} /> ВХІД</span>
                               <span className="floor-entry-label floor-entry-bottom"><ArrowUp size={15} /> ВХІД</span>
                             </div>
-                          </div>
+                          </div> : <div className="dining-table-options" aria-label="Доступні столи">
+                            {availableTables.map((table) => {
+                              const isSelected = selectedTable === table.id;
+                              const isFull = table.freeSeats === 0;
+                              return <button key={table.id} type="button" disabled={mapLoading || isFull} className={`dining-table-option${isSelected ? " active" : ""}${isFull ? " full" : ""}`} onClick={() => {
+                                if (!isSelected) {
+                                  setSelectedTable("");
+                                  setSeatAssignments({});
+                                  setSelectedGuestIndex(0);
+                                }
+                                setSelectedMapTable(table.id);
+                              }}>
+                                <span className="dining-table-option-number">{table.label}</span>
+                                <span className="dining-table-option-status">{isFull ? "Усі місця зайняті" : table.occupiedSeats > 0 ? `Вільно ${table.freeSeats} з ${table.seats.length}` : `Вільно ${table.freeSeats} місць`}</span>
+                                <ArrowRight size={16} aria-hidden="true" />
+                              </button>;
+                            })}
+                          </div>}
                           {selectedTable && (() => {
                             const chosen = availableTables.find((table) => table.id === selectedTable);
                             return chosen ? (
@@ -3202,7 +3437,6 @@ function App() {
                 })}
                 <div className="table-detail-surface"><strong>{table.occupiedSeats}/10</strong><span>місць зайнято</span></div>
               </div>
-              <p className="table-seat-caption">4 місця з кожного довгого боку та по одному з торців</p>
               <div className="seat-guest-picker">
                 <strong>Оберіть, кому призначаєте місце</strong>
                 <div>
@@ -3291,7 +3525,7 @@ function App() {
         </div>
       )}
       {loginOpen && (
-        <div className="modal-backdrop" onClick={() => setLoginOpen(false)}>
+        <div className="modal-backdrop login-backdrop" onClick={() => setLoginOpen(false)}>
           <section className="login-modal" onClick={(e) => e.stopPropagation()}>
             <button
               className="modal-close"
@@ -3318,6 +3552,7 @@ function App() {
             </label>
             <input
               id="guest-login"
+              ref={loginInputRef}
               autoFocus
               autoComplete="username"
               value={login}

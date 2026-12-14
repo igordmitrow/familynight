@@ -5,6 +5,7 @@ import { IsNull } from 'typeorm';
 import { DatabaseService } from './database.service.js';
 import { Guest, GuestSession } from './entities.js';
 import { assignmentForGuest } from './couples.js';
+import { isRiddleReleased, RIDDLE_UNLOCK_AT } from './riddle-release.js';
 
 const COOKIE = 'fn_guest_session';
 const SESSION_DAYS = 14;
@@ -30,8 +31,9 @@ export class GuestAuthService {
   async profile(guestId: string) {
     const guest = await this.db.repo(Guest).findOneBy({ id: guestId });
     if (!guest) throw new UnauthorizedException();
-    const assignment = await assignmentForGuest(this.db, guest.id);
-    return { id: guest.id, login: guest.login, firstName: guest.displayName, familyName: guest.familyName, displayName: guest.displayName, assignment: assignment ? { id: assignment.id, riddleText: assignment.riddleText, targetKind: assignment.targetKind } : null };
+    const riddleUnlocked = isRiddleReleased();
+    const assignment = riddleUnlocked ? await assignmentForGuest(this.db, guest.id) : null;
+    return { id: guest.id, login: guest.login, firstName: guest.displayName, familyName: guest.familyName, displayName: guest.displayName, riddleUnlocked, riddleUnlockAt: RIDDLE_UNLOCK_AT.toISOString(), assignment: assignment ? { id: assignment.id, riddleText: assignment.riddleText, targetKind: assignment.targetKind } : null };
   }
 
   async guestIdFromRequest(request: Request): Promise<string> {

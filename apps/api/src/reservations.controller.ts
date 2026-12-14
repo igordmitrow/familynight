@@ -24,7 +24,7 @@ import {
 } from "./entities.js";
 import { PushService } from "./push.controller.js";
 import { guestCoupleMap } from "./couples.js";
-import { GuestIdentityRecord, guestFullName, resolveGuestIdentity } from "./guest-identities.js";
+import { GuestIdentityRecord, guestFullName, normalizeGuestIdentity, resolveGuestIdentity } from "./guest-identities.js";
 
 function assertCouplesTogether(guestIds: string[], partnerByGuest: Map<string, string>) {
   const selected = new Set(guestIds);
@@ -220,27 +220,36 @@ export class ReservationsController {
             throw new ConflictException(
               "Цей стіл недоступний для вибраної кількості гостей.",
             );
-          const ownActiveBookings = await reservations
+          const activeReservations = await reservations
             .createQueryBuilder("r")
-            .where("r.guestId = :guestId", { guestId })
-            .andWhere("r.status IN (:...active)", { active: ACTIVE })
+            .where("r.status IN (:...active)", { active: ACTIVE })
+            .orderBy("r.id", "ASC")
             .setLock("pessimistic_write")
             .getMany();
+          const selectedNames = new Set(selectedGuests.names.map(normalizeGuestIdentity));
+          for (const previousReservation of activeReservations) {
+            const keptIndexes = previousReservation.guestNames
+              .map((name, index) => selectedNames.has(normalizeGuestIdentity(name)) ? -1 : index)
+              .filter((index) => index >= 0);
+            if (keptIndexes.length === previousReservation.guestNames.length) continue;
+            previousReservation.guestNames = keptIndexes.map((index) => previousReservation.guestNames[index]);
+            previousReservation.seatNumbers = previousReservation.seatNumbers.length === previousReservation.guests
+              ? keptIndexes.map((index) => previousReservation.seatNumbers[index])
+              : [];
+            previousReservation.guests = keptIndexes.length;
+            if (keptIndexes.length === 0) previousReservation.status = ReservationStatus.CANCELLED;
+            await reservations.save(previousReservation);
+          }
           const activeBookings = await reservations
             .createQueryBuilder("r")
             .where("r.tableId = :tableId", { tableId: table.id })
             .andWhere("r.status IN (:...active)", { active: ACTIVE })
-            .andWhere("r.guestId != :guestId", { guestId })
             .getMany();
           const taken = takenSeatNumbers(activeBookings);
           if (body.seatNumbers!.some((seat) => taken.has(seat)))
             throw new ConflictException(
               "Одне з вибраних місць щойно зайняли. Оновіть схему.",
             );
-          for (const oldBooking of ownActiveBookings)
-            oldBooking.status = ReservationStatus.CANCELLED;
-          if (ownActiveBookings.length)
-            await reservations.save(ownActiveBookings);
           const entity = reservations.create({
             guestId,
             tableId: table.id,

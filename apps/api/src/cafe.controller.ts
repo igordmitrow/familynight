@@ -1,12 +1,13 @@
-import { BadRequestException, Body, Controller, Get, Headers, NotFoundException, Param, Patch, Post, Req, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, Headers, NotFoundException, Param, Patch, Post, Req, UnauthorizedException } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { In, Not } from 'typeorm';
 import { Request } from 'express';
 import { GuestAuthService } from './guest-auth.service.js';
 import { DatabaseService } from './database.service.js';
-import { CafeTable, Guest, MenuItem, Order, OrderItem, OrderSource, OrderStatus } from './entities.js';
+import { CafeTable, Guest, MenuItem, Order, OrderItem, OrderSource, OrderStatus, Reservation, ReservationStatus } from './entities.js';
 import { PushService } from './push.controller.js';
 import { guestFullName, GuestIdentityRecord, normalizeGuestIdentity, resolveGuestIdentity } from './guest-identities.js';
+import { areWebsiteOrdersOpen } from './riddle-release.js';
 
 type RequestedItem = { menuItemId: string; quantity: number };
 function validateOrder(items: RequestedItem[]) {
@@ -62,7 +63,7 @@ async function buildOrder(db: DatabaseService, data: Partial<Order>, requested: 
 @Controller('menu')
 export class PublicMenuController {
   constructor(private readonly db: DatabaseService) {}
-  @Get() list() { return this.db.repo(MenuItem).find({ where: { available: true }, order: { sortOrder: 'ASC', name: 'ASC' }, select: { id: true, name: true, description: true, category: true, allergens: true, location: true, limitGroup: true, limitUnits: true, perPersonLimit: true } }); }
+  @Get() list() { return this.db.repo(MenuItem).find({ where: { available: true }, order: { sortOrder: 'ASC', name: 'ASC' }, select: { id: true, name: true, description: true, category: true, allergens: true, location: true, priceCents: true, limitGroup: true, limitUnits: true, perPersonLimit: true } }); }
   @Get('qr') qrList() { return this.db.repo(MenuItem).find({ where: { available: true, location: 'DINING_HALL' }, order: { sortOrder: 'ASC', name: 'ASC' }, select: { id: true, name: true, description: true, category: true, allergens: true, location: true } }); }
 }
 
@@ -72,6 +73,43 @@ export class QROrdersController {
   @Get('mine') async mine(@Req() request: Request) {
     const guestId = await this.auth.guestIdFromRequest(request);
     return this.db.repo(Order).find({ where: { guestId }, order: { createdAt: 'DESC' }, relations: { items: true } });
+  }
+  @Get('limits') async limits(@Req() request: Request) {
+    const guestId = await this.auth.guestIdFromRequest(request);
+    const rows = await this.db.repo(OrderItem).createQueryBuilder('oi')
+      .innerJoin('oi.order', 'o')
+      .innerJoin('oi.menuItem', 'm')
+      .select('m.limitGroup', 'groupKey')
+      .addSelect('SUM(oi.quantity * m.limitUnits)', 'units')
+      .where('o.guestId = :guestId', { guestId })
+      .andWhere('o.status != :cancelled', { cancelled: OrderStatus.CANCELLED })
+      .andWhere('m.limitGroup IS NOT NULL')
+      .groupBy('m.limitGroup')
+      .getRawMany<{ groupKey: string; units: string }>();
+    return Object.fromEntries(rows.map((row) => [row.groupKey, Number(row.units)]));
+  }
+  @Post('website') async websiteOrder(@Req() request: Request, @Body() body: { location?: string; note?: string; items?: RequestedItem[] }) {
+    const guestId = await this.auth.guestIdFromRequest(request);
+    if (!areWebsiteOrdersOpen()) throw new ForbiddenException('Самостійне замовлення на сайті відкриється 19 грудня об 11:00 за київським часом.');
+    if (!['GUEST_CENTER', 'DINING_HALL'].includes(body?.location ?? '') || (body.note?.length ?? 0) > 500) throw new BadRequestException('Перевірте місце замовлення та примітки.');
+    validateOrder(body.items ?? []);
+    const guest = await this.db.repo(Guest).findOneBy({ id: guestId });
+    if (!guest) throw new UnauthorizedException();
+    const guestName = guestFullName(guest);
+    let tableLabel = 'Гостьовий центр';
+    if (body.location === 'DINING_HALL') {
+      const reservation = await this.db.repo(Reservation).createQueryBuilder('r')
+        .innerJoinAndSelect('r.table', 'table')
+        .where('r.status IN (:...statuses)', { statuses: [ReservationStatus.PENDING, ReservationStatus.CONFIRMED] })
+        .andWhere('(r.guestId = :guestId OR :guestName = ANY(r.guestNames))', { guestId, guestName })
+        .orderBy('CASE WHEN r.guestId = :guestId THEN 0 ELSE 1 END', 'ASC')
+        .addOrderBy('r.id', 'ASC')
+        .getOne();
+      if (!reservation) throw new BadRequestException({ statusCode: 400, message: 'Щоб замовити з меню їдальні, спершу забронюйте місце.', code: 'DINING_RESERVATION_REQUIRED' });
+      tableLabel = reservation.table.label;
+    }
+    const { order, items } = await buildOrder(this.db, { guestId, tableId: null, guestName, tableLabel, source: OrderSource.WEBSITE, note: body.note?.trim() || null }, body.items!, body.location, guestId, guestName);
+    return { id: order.id, tableLabel: order.tableLabel, status: order.status, createdAt: order.createdAt, items: items.map(({ itemName, unitPriceCents, quantity }) => ({ itemName, unitPriceCents, quantity })), message: 'Замовлення передано персоналу.' };
   }
   @Get('table/:token') async table(@Param('token') token: string) {
     const table = await this.db.repo(CafeTable).findOne({ where: { qrToken: token, active: true }, select: { label: true, zone: true } });

@@ -1,4 +1,4 @@
-import { BadRequestException, Body, ConflictException, Controller, Get, Headers, HttpCode, HttpStatus, NotFoundException, Param, Post, Req, Res, UnauthorizedException, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Headers, HttpCode, HttpStatus, NotFoundException, Param, Post, Req, Res, UnauthorizedException, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Request, Response } from 'express';
 import { memoryStorage } from 'multer';
@@ -9,6 +9,7 @@ import { Guest, PhotoLike, PhotoStatus, PhotoSubmission } from './entities.js';
 import { ImageStoreService } from './image-store.service.js';
 import { PushService } from './push.controller.js';
 import { assignmentForGuest, guestCoupleMap } from './couples.js';
+import { isRiddleReleased } from './riddle-release.js';
 
 const MAX_SIZE = 15 * 1024 * 1024;
 const allowedMime = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -26,6 +27,7 @@ export class PhotosController {
   @UseInterceptors(FileInterceptor('photo', { storage: memoryStorage(), limits: { fileSize: MAX_SIZE, files: 1 }, fileFilter: (_req, file, callback) => callback(null, allowedMime.has(file.mimetype)) }))
   async upload(@Req() request: Request, @UploadedFile() file?: Express.Multer.File) {
     const guestId = await this.auth.guestIdFromRequest(request);
+    if (!isRiddleReleased()) throw new ForbiddenException('Загадка відкриється 19 грудня об 11:00 за київським часом.');
     const partnerId = (await guestCoupleMap(this.db)).get(guestId);
     const uploaderIds = partnerId ? [guestId, partnerId] : [guestId];
     const photoRepo = this.db.repo(PhotoSubmission);
@@ -64,7 +66,8 @@ export class PhotosController {
     const likedByMe = new Set(photoIds.length
       ? (await this.db.repo(PhotoLike).find({ where: { guestId, photoId: In(photoIds) }, select: { photoId: true } })).map((like) => like.photoId)
       : []);
-    const targetIds = [...new Set(records.flatMap((photo) => photo.assignment?.targetGuestIds ?? []))];
+    const riddleReleased = isRiddleReleased();
+    const targetIds = riddleReleased ? [...new Set(records.flatMap((photo) => photo.assignment?.targetGuestIds ?? []))] : [];
     const targets = targetIds.length
       ? await this.db.repo(Guest).find({ where: { id: In(targetIds) }, select: { id: true, displayName: true } })
       : [];
@@ -75,7 +78,7 @@ export class PhotosController {
       submittedAt: p.submittedAt,
       likeCount: likesByPhoto.get(p.id) ?? 0,
       likedByMe: likedByMe.has(p.id),
-      assignment: p.assignment ? {
+      assignment: riddleReleased && p.assignment ? {
         riddleText: p.assignment.riddleText,
         targetNames: (p.assignment.targetGuestIds ?? []).map((id) => namesById.get(id)).filter((name): name is string => Boolean(name)),
       } : null,

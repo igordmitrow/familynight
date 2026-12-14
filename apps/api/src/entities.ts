@@ -7,7 +7,7 @@ export enum StaffRole { ORGANIZER = 'ORGANIZER', SERVER = 'SERVER', KITCHEN = 'K
 export enum TargetKind { PERSON = 'PERSON', COUPLE = 'COUPLE' }
 export enum PhotoStatus { PENDING = 'PENDING', APPROVED = 'APPROVED', REJECTED = 'REJECTED' }
 export enum OrderStatus { NEW = 'NEW', ACCEPTED = 'ACCEPTED', PREPARING = 'PREPARING', READY = 'READY', SERVED = 'SERVED', CANCELLED = 'CANCELLED' }
-export enum OrderSource { QR = 'QR', WAITER = 'WAITER' }
+export enum OrderSource { QR = 'QR', WAITER = 'WAITER', WEBSITE = 'WEBSITE' }
 export enum ReservationStatus { PENDING = 'PENDING', CONFIRMED = 'CONFIRMED', CANCELLED = 'CANCELLED' }
 
 abstract class CuidEntity {
