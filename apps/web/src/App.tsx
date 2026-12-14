@@ -213,7 +213,15 @@ function createZip(files: { name: string; data: Uint8Array; date: Date }[]) {
   endView.setUint16(10, files.length, true);
   endView.setUint32(12, centralSize, true);
   endView.setUint32(16, localOffset, true);
-  return new Blob([...localParts, ...centralParts, end], { type: "application/zip" });
+  const zipParts = [...localParts, ...centralParts, end];
+  const zipBuffer = new ArrayBuffer(zipParts.reduce((size, part) => size + part.length, 0));
+  const zip = new Uint8Array(zipBuffer);
+  let offset = 0;
+  for (const part of zipParts) {
+    zip.set(part, offset);
+    offset += part.length;
+  }
+  return new Blob([zipBuffer], { type: "application/zip" });
 }
 const allergenInfo = (allergens: string[] | null) => allergens?.length
   ? `Алергени: ${allergens.join(", ")}. Точний склад уточнюйте у персоналу.`
