@@ -119,7 +119,7 @@ type PendingPhoto = {
   id: string;
   objectKey: string;
   submittedAt: string;
-  guest: { displayName: string };
+  guest: { displayName: string; familyName: string | null; fullName: string };
   assignment: { riddleText: string; targetNames: string[] } | null;
   preview?: string;
 };
@@ -149,6 +149,7 @@ type GuestDirectoryPerson = {
 };
 const API = import.meta.env.VITE_API_URL ?? "http://localhost:3000/api";
 const APP_BASE = import.meta.env.BASE_URL;
+const DINING_MENU_RELEASE_AT = new Date("2026-12-19T17:00:00+02:00").getTime();
 const appPath = (path = "") => `${APP_BASE}${path}`;
 const TRAILER_URL = import.meta.env.VITE_TRAILER_URL ?? "";
 const guestFullName = (person: { firstName: string; familyName: string | null }) => [person.firstName, person.familyName].filter(Boolean).join(" ");
@@ -232,6 +233,11 @@ const allergenInfo = (allergens: string[] | null) => allergens?.length
 const menuLocations = [
   { key: "GUEST_CENTER" as const, title: "Кафе в Гостьовому центрі", time: "Субота · 11:00–16:00", description: "Затишне місце, щоб поспілкуватися й перекусити." },
   { key: "DINING_HALL" as const, title: "Їдальня", time: "Субота · 17:00–21:00", description: "Основна частина вечора — спільна вечеря та програма." },
+];
+const diningMenuTeasers = [
+  { title: "Щось до початку", text: "Невеликі закуски, щоб розговоритися за спільним столом." },
+  { title: "Щось ситне", text: "Тепла головна страва, заради якої хочеться відкласти телефон." },
+  { title: "Щось солодке", text: "Десерт і чай, щоб вечір тривав трохи довше." },
 ];
 const missionHints = [
   "Твоя загадка має ім'я та обличчя. Озирнись навколо — час знайти людину з іншого покоління! 😉",
@@ -1082,11 +1088,11 @@ function StaffPortal({ mode }: { mode: "organizer" | "kitchen" | "waiter" }) {
                       <img src={photo.preview} alt="Фото гостей на модерацію" />
                     )}
                     <div className="section-kicker">
-                      Завантажив(-ла): {photo.guest.displayName}
+                    Завантажив(-ла): {photo.guest.fullName}
                     </div>
                     <p>{photo.assignment?.riddleText ?? "Фото без загадки"}</p>
                     {photo.assignment && <p className="staff-photo-answer">
-                      Правильна відповідь: {photo.assignment.targetNames.length > 0 ? photo.assignment.targetNames.join(" та ") : "не вказана"}
+                      Про кого була загадка: {photo.assignment.targetNames.length > 0 ? photo.assignment.targetNames.join(" та ") : "не вказано"}
                     </p>}
                     <div>
                       <button onClick={() => review(photo.id, "APPROVED")}>
@@ -1268,6 +1274,7 @@ function QROrderPage({ token }: { token: string }) {
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [diningMenuReleased, setDiningMenuReleased] = useState(() => Date.now() >= DINING_MENU_RELEASE_AT);
   const [dataRetry, setDataRetry] = useState(0);
   const [sending, setSending] = useState(false);
   const [confirmed, setConfirmed] = useState<string | null>(null);
@@ -1307,6 +1314,15 @@ function QROrderPage({ token }: { token: string }) {
       .catch(() => undefined);
     return () => { active = false; };
   }, [token, dataRetry]);
+
+  useEffect(() => {
+    if (diningMenuReleased) return;
+    const timer = window.setTimeout(() => {
+      setDiningMenuReleased(true);
+      setDataRetry((value) => value + 1);
+    }, Math.max(0, DINING_MENU_RELEASE_AT - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [diningMenuReleased]);
 
   const count = Object.values(quantities).reduce(
     (sum, value) => sum + value,
@@ -1407,7 +1423,7 @@ function QROrderPage({ token }: { token: string }) {
             </div>
             {items.length === 0 ? (
               <div className="qr-error">
-                <p>{error || "Меню поки не заповнили. Поклич, будь ласка, офіціанта."}</p>
+                <p>{error || (diningMenuReleased ? "Меню поки не заповнили. Поклич, будь ласка, офіціанта." : "Щось смачне готується: на тебе чекатимуть закуски, тепла ситна страва та солодке до чаю. Меню відкриється 19 грудня о 17:00.")}</p>
                 {error && (
                   <button className="button button-dark" onClick={() => setDataRetry((value) => value + 1)}>
                     Спробувати ще раз <ArrowRight size={15} />
@@ -1554,6 +1570,7 @@ function App() {
   const [reservationRequired, setReservationRequired] = useState(false);
   const [ordersError, setOrdersError] = useState("");
   const [catalog, setCatalog] = useState<ApiMenuItem[] | null>(null);
+  const [diningMenuReleased, setDiningMenuReleased] = useState(() => Date.now() >= DINING_MENU_RELEASE_AT);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState("");
   const [catalogRetry, setCatalogRetry] = useState(0);
@@ -1724,6 +1741,15 @@ function App() {
       controller.abort();
     };
   }, [catalogRetry]);
+
+  useEffect(() => {
+    if (diningMenuReleased) return;
+    const timer = window.setTimeout(() => {
+      setDiningMenuReleased(true);
+      setCatalogRetry((value) => value + 1);
+    }, Math.max(0, DINING_MENU_RELEASE_AT - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [diningMenuReleased]);
 
   useEffect(() => {
     fetch(`${API}/schedule`)
@@ -2400,7 +2426,14 @@ function App() {
                 </button>
               </div>
               <div className="menu-cards">
-                {diningHallTeaserItems.map((item, index) => (
+                {!diningMenuReleased ? diningMenuTeasers.map((item, index) => (
+                  <article className={`menu-card${index === 1 ? " menu-card-cream" : index === 2 ? " menu-card-olive" : ""}`} key={item.title}>
+                    <span className="menu-number">0{index + 1} — {item.title.toLocaleUpperCase("uk-UA")}</span>
+                    <span className="dish-name">Скоро дізнаєшся</span>
+                    <span className="dish-desc">{item.text}</span>
+                    <span className="dish-doodle">{["✳︎", "✿", "❋"][index % 3]}</span>
+                  </article>
+                )) : diningHallTeaserItems.map((item, index) => (
                   <article className={`menu-card${index === 1 ? " menu-card-cream" : index === 2 ? " menu-card-olive" : ""}`} key={item.id}>
                     <span className="menu-number">0{index + 1} — {item.category.toLocaleUpperCase("uk-UA")}</span>
                     <span className="dish-name">{item.name}</span>
@@ -3013,6 +3046,14 @@ function App() {
                             </div>
                           </div>
                         )}
+                        {location.key === "DINING_HALL" && !diningMenuReleased ? (
+                          <div className="dining-menu-teaser" role="status">
+                            <Utensils size={21} />
+                            <h3>Щось смачне готується</h3>
+                            <p>На тебе чекатимуть закуски, тепла ситна страва та солодке до чаю.</p>
+                            <span>Повне меню відкриється 19 грудня о 17:00.</span>
+                          </div>
+                        ) : <>
                         {location.groups.length > 1 && <nav className="menu-category-nav" aria-label="Перейти до категорії меню">
                           {location.groups.map((group, groupIndex) => <a key={group.category} href={`#menu-category-${location.key}-${groupIndex}`}>{group.category}</a>)}
                         </nav>}
@@ -3048,6 +3089,7 @@ function App() {
                         )) : location.key === "DINING_HALL" && !catalogLoading && !catalogError ? (
                           <p className="menu-location-empty">Меню їдальні скоро з’явиться.</p>
                         ) : null}
+                        </>}
                         {Object.values(menuCart).some((quantity) => quantity > 0) && (
                           <section className="website-order-card" aria-label="Кошик">
                             <div className="website-order-heading"><div><span className="section-kicker">САМООБСЛУГОВУВАННЯ</span><h3>Твоє замовлення</h3></div><strong>{Object.values(menuCart).reduce((sum, quantity) => sum + quantity, 0)} позицій</strong></div>
@@ -3645,6 +3687,14 @@ function App() {
                       <div><strong>Напої</strong><p>До 3 коктейлів на людину, фреш без обмеження. Також будуть кола, спрайт, чай, кава й авторські чаї.</p></div>
                     </div>
                   </>}
+                  {location.key === "DINING_HALL" && !diningMenuReleased ? (
+                    <div className="dining-menu-teaser" role="status">
+                      <Utensils size={21} />
+                      <h3>Щось смачне готується</h3>
+                      <p>На тебе чекатимуть закуски, тепла ситна страва та солодке до чаю.</p>
+                      <span>Повне меню відкриється 19 грудня о 17:00.</span>
+                    </div>
+                  ) : <>
                   {location.groups.map((group) => (
                     <div key={group.category}>
                       <h3>{group.category}</h3>
@@ -3656,6 +3706,7 @@ function App() {
                     </div>
                   ))}
                   {location.key === "DINING_HALL" && location.groups.length === 0 && !catalogLoading && !catalogError && <p>Меню їдальні скоро з’явиться.</p>}
+                  </>}
                 </section>
               ))}
             </div>

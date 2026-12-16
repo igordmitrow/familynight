@@ -7,7 +7,7 @@ import { DatabaseService } from './database.service.js';
 import { CafeTable, Guest, MenuItem, Order, OrderItem, OrderSource, OrderStatus, Reservation, ReservationStatus } from './entities.js';
 import { PushService } from './push.controller.js';
 import { guestFullName, GuestIdentityRecord, normalizeGuestIdentity, resolveGuestIdentity } from './guest-identities.js';
-import { areWebsiteOrdersOpen } from './riddle-release.js';
+import { areWebsiteOrdersOpen, isDiningMenuReleased } from './riddle-release.js';
 
 type RequestedItem = { menuItemId: string; quantity: number };
 function validateOrder(items: RequestedItem[]) {
@@ -63,8 +63,8 @@ async function buildOrder(db: DatabaseService, data: Partial<Order>, requested: 
 @Controller('menu')
 export class PublicMenuController {
   constructor(private readonly db: DatabaseService) {}
-  @Get() list() { return this.db.repo(MenuItem).find({ where: { available: true }, order: { sortOrder: 'ASC', name: 'ASC' }, select: { id: true, name: true, description: true, category: true, allergens: true, location: true, priceCents: true, limitGroup: true, limitUnits: true, perPersonLimit: true } }); }
-  @Get('qr') qrList() { return this.db.repo(MenuItem).find({ where: { available: true, location: 'DINING_HALL' }, order: { sortOrder: 'ASC', name: 'ASC' }, select: { id: true, name: true, description: true, category: true, allergens: true, location: true } }); }
+  @Get() list() { return this.db.repo(MenuItem).find({ where: isDiningMenuReleased() ? { available: true } : [{ available: true, location: 'GUEST_CENTER' }], order: { sortOrder: 'ASC', name: 'ASC' }, select: { id: true, name: true, description: true, category: true, allergens: true, location: true, priceCents: true, limitGroup: true, limitUnits: true, perPersonLimit: true } }); }
+  @Get('qr') qrList() { return isDiningMenuReleased() ? this.db.repo(MenuItem).find({ where: { available: true, location: 'DINING_HALL' }, order: { sortOrder: 'ASC', name: 'ASC' }, select: { id: true, name: true, description: true, category: true, allergens: true, location: true } }) : Promise.resolve([]); }
 }
 
 @Controller('orders')
@@ -92,6 +92,7 @@ export class QROrdersController {
     const guestId = await this.auth.guestIdFromRequest(request);
     if (!areWebsiteOrdersOpen()) throw new ForbiddenException('Самостійне замовлення на сайті відкриється 19 грудня об 11:00 за київським часом.');
     if (!['GUEST_CENTER', 'DINING_HALL'].includes(body?.location ?? '') || (body.note?.length ?? 0) > 500) throw new BadRequestException('Перевірте місце замовлення та примітки.');
+    if (body.location === 'DINING_HALL' && !isDiningMenuReleased()) throw new ForbiddenException('Меню їдальні відкриється 19 грудня о 17:00 за київським часом.');
     validateOrder(body.items ?? []);
     const guest = await this.db.repo(Guest).findOneBy({ id: guestId });
     if (!guest) throw new UnauthorizedException();
@@ -116,6 +117,7 @@ export class QROrdersController {
     if (!table) throw new BadRequestException('QR-код не активний. Зверніться до персоналу.'); return table;
   }
   @Post('qr') async create(@Req() request: Request, @Body() body: { tableToken?: string; guestName?: string; note?: string; items?: RequestedItem[] }) {
+    if (!isDiningMenuReleased()) throw new ForbiddenException('Меню їдальні відкриється 19 грудня о 17:00 за київським часом.');
     if (!body?.tableToken || !body.guestName?.trim() || body.guestName.trim().length > 100 || (body.note?.length ?? 0) > 500) throw new BadRequestException('Вкажіть стіл, ім’я та коректні примітки.');
     validateOrder(body.items ?? []);
     const table = await this.db.repo(CafeTable).findOneBy({ qrToken: body.tableToken, active: true });

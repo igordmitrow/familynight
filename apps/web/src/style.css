@@ -995,6 +995,30 @@ a {
 .siblings-pair img {
   width: 50%;
 }
+.dining-menu-teaser {
+  margin: 24px 0;
+  padding: 28px;
+  border: 1px solid #ffffff26;
+  border-radius: 20px;
+  background: linear-gradient(135deg, #f1eadb12, #81916c18);
+  color: #e9e7db;
+}
+.dining-menu-teaser > svg {
+  color: #c8a76a;
+}
+.dining-menu-teaser h3 {
+  margin: 14px 0 8px;
+}
+.dining-menu-teaser p,
+.dining-menu-teaser span {
+  display: block;
+  margin: 0;
+  color: #d0d1c3;
+}
+.dining-menu-teaser span {
+  margin-top: 14px;
+  font-size: 0.82rem;
+}
 .portrait-label {
   position: absolute;
   bottom: 8px;

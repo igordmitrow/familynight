@@ -20,6 +20,20 @@ function detectImage(bytes: Buffer) {
   return null;
 }
 
+async function hasSolvedRiddle(db: DatabaseService, guestIds: string[]) {
+  const rows = await db.query<{ solved: boolean }[]>(
+    `SELECT EXISTS (
+       SELECT 1
+       FROM "PhotoSubmission" photo
+       LEFT JOIN "RiddleAssignment" assignment ON assignment."id" = photo."assignmentId"
+       WHERE photo."status" = $2
+         AND (photo."guestId" = ANY($1::text[]) OR assignment."targetGuestIds" && $1::text[])
+     ) AS solved`,
+    [guestIds, PhotoStatus.APPROVED],
+  );
+  return Boolean(rows[0]?.solved);
+}
+
 @Controller('photos')
 export class PhotosController {
   constructor(private readonly auth: GuestAuthService, private readonly db: DatabaseService, private readonly imageStore: ImageStoreService) {}
@@ -31,19 +45,19 @@ export class PhotosController {
     const partnerId = (await guestCoupleMap(this.db)).get(guestId);
     const uploaderIds = partnerId ? [guestId, partnerId] : [guestId];
     const photoRepo = this.db.repo(PhotoSubmission);
-    const [previous, riddleSolved] = await Promise.all([
+    const [previous, solved] = await Promise.all([
       photoRepo.findOne({ where: { guestId: In(uploaderIds) }, order: { submittedAt: 'DESC' } }),
-      photoRepo.exists({ where: { guestId: In(uploaderIds), status: PhotoStatus.APPROVED } }),
+      hasSolvedRiddle(this.db, uploaderIds),
     ]);
     if (previous?.status === PhotoStatus.PENDING) throw new ConflictException('Фото вже очікує на перевірку. Ми повідомимо, коли організатор його перегляне.');
     if (!file) throw new BadRequestException('Додайте фото у форматі JPG, PNG або WebP (до 15 МБ).');
     const detected = detectImage(file.buffer); if (!detected || detected.mime !== file.mimetype) throw new BadRequestException('Файл не відповідає формату зображення.');
-    const assignment = riddleSolved ? null : await assignmentForGuest(this.db, guestId);
-    if (!riddleSolved && !assignment) throw new BadRequestException('Для вашого профілю ще не призначили загадку.');
+    const assignment = solved ? null : await assignmentForGuest(this.db, guestId);
+    if (!solved && !assignment) throw new BadRequestException('Для вашого профілю ще не призначили загадку.');
     const objectKey = await this.imageStore.storeImage(file.buffer, detected.mime);
-    const status = riddleSolved ? PhotoStatus.APPROVED : PhotoStatus.PENDING;
-    const submission = await photoRepo.save(photoRepo.create({ guestId, assignmentId: assignment?.id ?? null, objectKey, caption: null, status, reviewedAt: riddleSolved ? new Date() : null }));
-    return { id: submission.id, status: submission.status, submittedAt: submission.submittedAt, addedToGallery: riddleSolved };
+    const status = solved ? PhotoStatus.APPROVED : PhotoStatus.PENDING;
+    const submission = await photoRepo.save(photoRepo.create({ guestId, assignmentId: assignment?.id ?? null, objectKey, caption: null, status, reviewedAt: solved ? new Date() : null }));
+    return { id: submission.id, status: submission.status, submittedAt: submission.submittedAt, addedToGallery: solved };
   }
   @Get('mine') async mySubmission(@Req() request: Request) {
     const guestId = await this.auth.guestIdFromRequest(request);
@@ -51,7 +65,7 @@ export class PhotosController {
     const guestIds = partnerId ? [guestId, partnerId] : [guestId];
     const [photo, hasSolved] = await Promise.all([
       this.db.repo(PhotoSubmission).findOne({ where: { guestId: In(guestIds) }, order: { submittedAt: 'DESC' }, select: { id: true, status: true, submittedAt: true, reviewedAt: true } }),
-      this.db.repo(PhotoSubmission).exists({ where: { guestId: In(guestIds), status: PhotoStatus.APPROVED } }),
+      hasSolvedRiddle(this.db, guestIds),
     ]);
     return photo ? { ...photo, hasSolved } : { status: 'NONE', submittedAt: null, reviewedAt: null, hasSolved: false };
   }
@@ -69,9 +83,9 @@ export class PhotosController {
     const riddleReleased = isRiddleReleased();
     const targetIds = riddleReleased ? [...new Set(records.flatMap((photo) => photo.assignment?.targetGuestIds ?? []))] : [];
     const targets = targetIds.length
-      ? await this.db.repo(Guest).find({ where: { id: In(targetIds) }, select: { id: true, displayName: true } })
+      ? await this.db.repo(Guest).find({ where: { id: In(targetIds) }, select: { id: true, displayName: true, familyName: true } })
       : [];
-    const namesById = new Map(targets.map((target) => [target.id, target.displayName]));
+    const namesById = new Map(targets.map((target) => [target.id, [target.displayName, target.familyName].filter(Boolean).join(' ')]));
     return records.map((p) => ({
       id: p.id,
       caption: p.caption,
@@ -113,12 +127,12 @@ export class PhotoModerationController {
     const records = await this.db.repo(PhotoSubmission).find({ where: { status: PhotoStatus.PENDING }, order: { submittedAt: 'ASC' }, relations: { guest: true, assignment: true } });
     const targetIds = [...new Set(records.flatMap((photo) => photo.assignment?.targetGuestIds ?? []))];
     const targets = targetIds.length
-      ? await this.db.repo(Guest).find({ where: { id: In(targetIds) }, select: { id: true, displayName: true } })
+      ? await this.db.repo(Guest).find({ where: { id: In(targetIds) }, select: { id: true, displayName: true, familyName: true } })
       : [];
-    const namesById = new Map(targets.map((target) => [target.id, target.displayName]));
+    const namesById = new Map(targets.map((target) => [target.id, [target.displayName, target.familyName].filter(Boolean).join(' ')]));
     return records.map((p) => ({
       ...p,
-      guest: { id: p.guest.id, displayName: p.guest.displayName },
+      guest: { id: p.guest.id, displayName: p.guest.displayName, familyName: p.guest.familyName, fullName: [p.guest.displayName, p.guest.familyName].filter(Boolean).join(' ') },
       assignment: p.assignment ? {
         riddleText: p.assignment.riddleText,
         targetKind: p.assignment.targetKind,
