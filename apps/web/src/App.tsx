@@ -42,7 +42,7 @@ type GuestProfile = {
   assignment: {
     id: string;
     riddleText: string;
-    targetKind: "PERSON" | "COUPLE";
+    targetKind: "PERSON" | "COUPLE" | "SIBLINGS";
   } | null;
 };
 type GalleryPhoto = {
@@ -2644,9 +2644,14 @@ function App() {
                       <div className="riddle-top">
                         <span>ЗНАЙДИ СВОЮ ЛЮДИНУ</span>
                       </div>
-                      <div className="shadow-portrait" role="img" aria-label={profile?.assignment?.targetKind === "COUPLE" ? "Силуети чоловіка та жінки" : "Силует однієї людини"}>
+                      <div className="shadow-portrait" role="img" aria-label={profile?.assignment?.targetKind === "SIBLINGS" ? "Силуети двох осіб" : profile?.assignment?.targetKind === "COUPLE" ? "Силуети чоловіка та жінки" : "Силует однієї людини"}>
                         <div className="portrait-halo" />
-                        {profile?.assignment?.targetKind === "COUPLE" ? (
+                        {profile?.assignment?.targetKind === "SIBLINGS" ? (
+                          <div className="portrait-pair siblings-pair" aria-hidden="true">
+                            <img src={appPath("bust-in-silhouette-svgrepo-com.svg")} alt="" />
+                            <img src={appPath("bust-in-silhouette-svgrepo-com.svg")} alt="" />
+                          </div>
+                        ) : profile?.assignment?.targetKind === "COUPLE" ? (
                           <div className="portrait-pair" aria-hidden="true">
                             <img src={appPath("couple-portrait-with-frame-svgrepo-com.svg")} alt="" />
                           </div>
@@ -2656,9 +2661,11 @@ function App() {
                           </div>
                         )}
                         <span className="portrait-label">
-                          {profile?.assignment?.targetKind === "COUPLE"
-                            ? "Пара"
-                            : "Одна особа"}
+                          {profile?.assignment?.targetKind === "SIBLINGS"
+                            ? "2 особи"
+                            : profile?.assignment?.targetKind === "COUPLE"
+                              ? "Пара"
+                              : "Одна особа"}
                         </span>
                       </div>
                       <div className="riddle-text">

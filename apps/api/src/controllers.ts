@@ -114,13 +114,14 @@ export class GuestCodeAdminController {
     await this.db.repo(GuestCouple).delete({ id: member.coupleId });
     return { ok: true };
   }
-  @Post(':id/assignment') async setAssignment(@Param('id') id: string, @Body() body: { riddleText?: string; targetKind?: 'PERSON' | 'COUPLE'; targetGuestIds?: string[]; targetCoupleId?: string }, @Headers('x-organizer-key') key?: string) {
+  @Post(':id/assignment') async setAssignment(@Param('id') id: string, @Body() body: { riddleText?: string; targetKind?: 'PERSON' | 'COUPLE' | 'SIBLINGS'; targetGuestIds?: string[]; targetCoupleId?: string }, @Headers('x-organizer-key') key?: string) {
     if (!(await this.auth.authorizeOrganizer(key))) throw new UnauthorizedException();
-    if (!body?.riddleText?.trim() || body.riddleText.length > 1000 || !['PERSON', 'COUPLE'].includes(body.targetKind ?? '')) throw new BadRequestException('Перевірте текст загадки та тип цілі.');
-    const required = body.targetKind === 'COUPLE' ? 2 : 1;
+    if (!body?.riddleText?.trim() || body.riddleText.length > 1000 || !['PERSON', 'COUPLE', 'SIBLINGS'].includes(body.targetKind ?? '')) throw new BadRequestException('Перевірте текст загадки та тип цілі.');
+    const pairTarget = body.targetKind === 'COUPLE' || body.targetKind === 'SIBLINGS';
+    const required = pairTarget ? 2 : 1;
     let targetGuestIds: string[];
     let targetCoupleId: string | null = null;
-    if (body.targetKind === 'COUPLE') {
+    if (pairTarget) {
       if (!body.targetCoupleId) throw new BadRequestException('Виберіть створену пару як ціль загадки.');
       const members = await this.db.repo(GuestCoupleMember).findBy({ coupleId: body.targetCoupleId });
       if (members.length !== 2) throw new BadRequestException('Пару не знайдено або вона налаштована некоректно.');

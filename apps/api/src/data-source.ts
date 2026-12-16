@@ -11,5 +11,6 @@ export default new DataSource({
   ssl: postgresSsl(),
   entities: ENTITIES,
   migrations: ['src/migrations/*.{ts,js}'],
+  migrationsTransactionMode: 'each',
   synchronize: false,
 });

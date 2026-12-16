@@ -4,7 +4,7 @@ import { BeforeInsert, Column, CreateDateColumn, Entity, Index, JoinColumn, Many
 const newId = () => `c${randomBytes(16).toString('base64url')}`;
 
 export enum StaffRole { ORGANIZER = 'ORGANIZER', SERVER = 'SERVER', KITCHEN = 'KITCHEN' }
-export enum TargetKind { PERSON = 'PERSON', COUPLE = 'COUPLE' }
+export enum TargetKind { PERSON = 'PERSON', COUPLE = 'COUPLE', SIBLINGS = 'SIBLINGS' }
 export enum PhotoStatus { PENDING = 'PENDING', APPROVED = 'APPROVED', REJECTED = 'REJECTED' }
 export enum OrderStatus { NEW = 'NEW', ACCEPTED = 'ACCEPTED', PREPARING = 'PREPARING', READY = 'READY', SERVED = 'SERVED', CANCELLED = 'CANCELLED' }
 export enum OrderSource { QR = 'QR', WAITER = 'WAITER', WEBSITE = 'WEBSITE' }

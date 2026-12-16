@@ -987,6 +987,14 @@ a {
   height: 100%;
   object-fit: contain;
 }
+.siblings-pair {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.siblings-pair img {
+  width: 50%;
+}
 .portrait-label {
   position: absolute;
   bottom: 8px;
@@ -4952,7 +4960,7 @@ a {
 .menu-category-nav {
   position: sticky;
   z-index: 5;
-  top: 58px;
+  top: 0;
   display: flex;
   gap: 7px;
   overflow-x: auto;
