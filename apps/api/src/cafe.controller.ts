@@ -4,7 +4,7 @@ import { In, Not } from 'typeorm';
 import { Request } from 'express';
 import { GuestAuthService } from './guest-auth.service.js';
 import { DatabaseService } from './database.service.js';
-import { CafeTable, Guest, MenuItem, Order, OrderItem, OrderSource, OrderStatus, Reservation, ReservationStatus } from './entities.js';
+import { CafeTable, Guest, MenuItem, Order, OrderItem, OrderSource, OrderStatus } from './entities.js';
 import { PushService } from './push.controller.js';
 import { guestFullName, GuestIdentityRecord, normalizeGuestIdentity, resolveGuestIdentity } from './guest-identities.js';
 import { areWebsiteOrdersOpen, isDiningMenuReleased } from './riddle-release.js';
@@ -64,7 +64,7 @@ async function buildOrder(db: DatabaseService, data: Partial<Order>, requested: 
 export class PublicMenuController {
   constructor(private readonly db: DatabaseService) {}
   @Get() list() { return this.db.repo(MenuItem).find({ where: isDiningMenuReleased() ? { available: true } : [{ available: true, location: 'GUEST_CENTER' }], order: { sortOrder: 'ASC', name: 'ASC' }, select: { id: true, name: true, description: true, category: true, allergens: true, location: true, priceCents: true, limitGroup: true, limitUnits: true, perPersonLimit: true } }); }
-  @Get('qr') qrList() { return isDiningMenuReleased() ? this.db.repo(MenuItem).find({ where: { available: true, location: 'DINING_HALL' }, order: { sortOrder: 'ASC', name: 'ASC' }, select: { id: true, name: true, description: true, category: true, allergens: true, location: true } }) : Promise.resolve([]); }
+  @Get('qr') qrList() { return this.db.repo(MenuItem).find({ where: { available: true, location: 'GUEST_CENTER' }, order: { sortOrder: 'ASC', name: 'ASC' }, select: { id: true, name: true, description: true, category: true, allergens: true, location: true, priceCents: true, limitGroup: true, limitUnits: true, perPersonLimit: true } }); }
 }
 
 @Controller('orders')
@@ -91,44 +91,30 @@ export class QROrdersController {
   @Post('website') async websiteOrder(@Req() request: Request, @Body() body: { location?: string; note?: string; items?: RequestedItem[] }) {
     const guestId = await this.auth.guestIdFromRequest(request);
     if (!areWebsiteOrdersOpen()) throw new ForbiddenException('Самостійне замовлення на сайті відкриється 19 грудня об 11:00 за київським часом.');
-    if (!['GUEST_CENTER', 'DINING_HALL'].includes(body?.location ?? '') || (body.note?.length ?? 0) > 500) throw new BadRequestException('Перевірте місце замовлення та примітки.');
-    if (body.location === 'DINING_HALL' && !isDiningMenuReleased()) throw new ForbiddenException('Меню їдальні відкриється 19 грудня о 17:00 за київським часом.');
+    if (body?.location !== 'GUEST_CENTER' || (body.note?.length ?? 0) > 500) throw new BadRequestException('Самостійне замовлення доступне лише в Гостьовому центрі.');
     validateOrder(body.items ?? []);
     const guest = await this.db.repo(Guest).findOneBy({ id: guestId });
     if (!guest) throw new UnauthorizedException();
     const guestName = guestFullName(guest);
-    let tableLabel = 'Гостьовий центр';
-    if (body.location === 'DINING_HALL') {
-      const reservation = await this.db.repo(Reservation).createQueryBuilder('r')
-        .innerJoinAndSelect('r.table', 'table')
-        .where('r.status IN (:...statuses)', { statuses: [ReservationStatus.PENDING, ReservationStatus.CONFIRMED] })
-        .andWhere('(r.guestId = :guestId OR :guestName = ANY(r.guestNames))', { guestId, guestName })
-        .orderBy('CASE WHEN r.guestId = :guestId THEN 0 ELSE 1 END', 'ASC')
-        .addOrderBy('r.id', 'ASC')
-        .getOne();
-      if (!reservation) throw new BadRequestException({ statusCode: 400, message: 'Щоб замовити з меню їдальні, спершу забронюйте місце.', code: 'DINING_RESERVATION_REQUIRED' });
-      tableLabel = reservation.table.label;
-    }
-    const { order, items } = await buildOrder(this.db, { guestId, tableId: null, guestName, tableLabel, source: OrderSource.WEBSITE, note: body.note?.trim() || null }, body.items!, body.location, guestId, guestName);
+    const { order, items } = await buildOrder(this.db, { guestId, tableId: null, guestName, tableLabel: 'Гостьовий центр', source: OrderSource.WEBSITE, note: body.note?.trim() || null }, body.items!, 'GUEST_CENTER', guestId, guestName);
     return { id: order.id, tableLabel: order.tableLabel, status: order.status, createdAt: order.createdAt, items: items.map(({ itemName, unitPriceCents, quantity }) => ({ itemName, unitPriceCents, quantity })), message: 'Замовлення передано персоналу.' };
   }
   @Get('table/:token') async table(@Param('token') token: string) {
     const table = await this.db.repo(CafeTable).findOne({ where: { qrToken: token, active: true }, select: { label: true, zone: true } });
-    if (!table) throw new BadRequestException('QR-код не активний. Зверніться до персоналу.'); return table;
+    if (!table) throw new BadRequestException('QR-код кав’ярні не активний. Зверніться до персоналу.'); return { ...table, zone: 'Гостьовий центр' };
   }
   @Post('qr') async create(@Req() request: Request, @Body() body: { tableToken?: string; guestName?: string; note?: string; items?: RequestedItem[] }) {
-    if (!isDiningMenuReleased()) throw new ForbiddenException('Меню їдальні відкриється 19 грудня о 17:00 за київським часом.');
     if (!body?.tableToken || !body.guestName?.trim() || body.guestName.trim().length > 100 || (body.note?.length ?? 0) > 500) throw new BadRequestException('Вкажіть стіл, ім’я та коректні примітки.');
     validateOrder(body.items ?? []);
     const table = await this.db.repo(CafeTable).findOneBy({ qrToken: body.tableToken, active: true });
-    if (!table) throw new BadRequestException('Цей QR-код столу більше не активний.');
+    if (!table) throw new BadRequestException('Цей QR-код кав’ярні більше не активний.');
     const sessionGuestId = await this.auth.optionalGuestIdFromRequest(request);
     const guests = await this.db.repo(Guest).find({ select: { id: true, login: true, displayName: true, familyName: true } }) as GuestIdentityRecord[];
     const matched = sessionGuestId ? guests.find((guest) => guest.id === sessionGuestId) : resolveGuestIdentity(guests, body.guestName.trim());
     const guestName = matched ? guestFullName(matched) : body.guestName.trim();
     const guestId = matched?.id ?? null;
-    const { order, items } = await buildOrder(this.db, { guestId, guestName, tableId: table.id, tableLabel: table.label, source: OrderSource.QR, note: body.note?.trim() || null }, body.items!, 'DINING_HALL');
-    return { id: order.id, tableLabel: order.tableLabel, status: order.status, createdAt: order.createdAt, items: items.map(({ itemName, unitPriceCents, quantity }) => ({ itemName, unitPriceCents, quantity })), message: 'Замовлення передано персоналу. Оплату приймають на місці.' };
+    const { order, items } = await buildOrder(this.db, { guestId, guestName, tableId: table.id, tableLabel: table.label, source: OrderSource.QR, note: body.note?.trim() || null }, body.items!, 'GUEST_CENTER', guestId ?? undefined, guestName);
+    return { id: order.id, tableLabel: order.tableLabel, status: order.status, createdAt: order.createdAt, items: items.map(({ itemName, unitPriceCents, quantity }) => ({ itemName, unitPriceCents, quantity })), message: 'Замовлення передано персоналу.' };
   }
 }
 
@@ -185,16 +171,13 @@ export class CafeOperationsController {
     if (!body?.guestName?.trim() || body.guestName.length > 100 || (body.note?.length ?? 0) > 500) throw new BadRequestException('Вкажіть ім’я гостя та коректні примітки.');
     validateOrder(body.items ?? []);
     const guestIdentifier = body.guestName.trim().replace(/\s+/g, ' ');
-    const location = body.location ?? 'DINING_HALL';
-    if (!['GUEST_CENTER', 'DINING_HALL'].includes(location)) throw new BadRequestException('Невідома локація меню.');
-    const tableLabel = body.tableLabel?.trim();
-    if (location === 'DINING_HALL' && (!tableLabel || tableLabel.length > 50)) throw new BadRequestException('Вкажіть стіл або зону їдальні.');
-    if (location === 'GUEST_CENTER' && (tableLabel?.length ?? 0) > 50) throw new BadRequestException('Назва столу або зони задовга.');
+    const location = body.location ?? 'GUEST_CENTER';
+    if (location !== 'GUEST_CENTER') throw new ForbiddenException('Офіціанти можуть оформлювати замовлення лише в Гостьовому центрі.');
     const guestList = await this.db.repo(Guest).find({ select: { id: true, login: true, displayName: true, familyName: true } }) as GuestIdentityRecord[];
     const matched = resolveGuestIdentity(guestList, guestIdentifier);
     if (location === 'GUEST_CENTER' && !matched) throw new BadRequestException('Для замовлення в Гостьовому центрі оберіть гостя за логіном або зареєстрованим ім’ям та прізвищем.');
     const guestName = matched ? guestFullName(matched) : guestIdentifier;
-    const { order, items } = await buildOrder(this.db, { guestId: matched?.id ?? null, guestName, tableLabel: location === 'GUEST_CENTER' ? 'Гостьовий центр' : tableLabel!, source: OrderSource.WAITER, note: body.note?.trim() || null }, body.items!, location, location === 'GUEST_CENTER' ? matched!.id : undefined, guestName);
+    const { order, items } = await buildOrder(this.db, { guestId: matched?.id ?? null, guestName, tableLabel: 'Гостьовий центр', source: OrderSource.WAITER, note: body.note?.trim() || null }, body.items!, 'GUEST_CENTER', matched!.id, guestName);
     return { ...order, items };
   }
   @Patch('orders/:id/status') async setStatus(@Param('id') id: string, @Body() body: { status?: OrderStatus }, @Headers('x-organizer-key') key?: string) {

@@ -69,8 +69,8 @@ a {
   letter-spacing: -0.8px;
 }
 .mark {
-  width: 35px;
-  height: 35px;
+  width: 52px;
+  height: 52px;
   border: 0;
   border-radius: 0;
   display: grid;
@@ -79,8 +79,8 @@ a {
 }
 .mark img {
   display: block;
-  width: 35px;
-  height: 35px;
+  width: 52px;
+  height: 52px;
   object-fit: contain;
 }
 .nav {
@@ -376,8 +376,8 @@ a {
   gap: 10px;
   color: white;
   text-transform: uppercase;
-  font-size: 0.5rem;
-  line-height: 1.5;
+  font-size: 0.625rem;
+  line-height: 1.55;
   letter-spacing: 1px;
   text-shadow: 0 1px 8px #18231d88;
 }
@@ -460,8 +460,8 @@ a {
   width: 57%;
   background:
     linear-gradient(90deg, #33483b 0%, rgba(51, 72, 59, 0.1) 70%),
-    url("https://images.unsplash.com/photo-1511632765486-a01980e01a18?auto=format&fit=crop&w=1300&q=85")
-      center 48% / cover;
+    url("/family-meeting-venue.jpg")
+      center top / cover;
   opacity: 0.85;
 }
 .teaser-content {
@@ -509,6 +509,12 @@ a {
   display: flex;
   align-items: center;
   gap: 9px;
+  padding: 10px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(35, 49, 40, 0.86);
+  box-shadow: 0 4px 16px rgba(22, 31, 25, 0.2);
+  backdrop-filter: blur(6px);
   color: #e3e4dc;
   font-size: 0.5625rem;
   letter-spacing: 1px;
@@ -1302,8 +1308,8 @@ a {
   display: block;
   margin-top: 5px;
   color: #8a6b54;
-  font-size: 0.5rem;
-  line-height: 1.5;
+  font-size: 0.625rem;
+  line-height: 1.55;
 }
 .gallery-skeleton {
   min-width: 0;
@@ -1373,6 +1379,7 @@ a {
 }
 .gallery-caption {
   min-height: 176px;
+  height: auto;
   padding: 14px 15px 16px;
   display: flex;
   flex-direction: column;
@@ -1415,6 +1422,14 @@ a {
   color: #3b483d;
   font: 600 0.625rem var(--sans);
 }
+.gallery-photo-note { display: grid; gap: 7px; }
+.gallery-photo-note p { margin: 0; color: #68705f; font-size: 0.625rem; line-height: 1.5; }
+.gallery-riddles { display: grid; gap: 8px; margin-top: 2px; }
+.gallery-riddle { padding: 9px 10px; border-left: 2px solid #b87256; border-radius: 0 8px 8px 0; background: #fffdf8; }
+.gallery-riddle-number { display: block; margin-bottom: 5px; color: #9a5a43 !important; font-size: 0.4375rem !important; font-weight: 700; letter-spacing: 0.9px !important; }
+.gallery-riddle p { margin: 0; color: #3b483d; font: 500 0.6875rem/1.45 var(--serif); overflow-wrap: anywhere; }
+.gallery-riddle .gallery-riddle-target { display: block; margin-top: 6px; color: #858276; font-size: 0.5rem; line-height: 1.4; letter-spacing: 0; }
+.gallery-riddle .gallery-riddle-target strong { color: #52604c; font-size: 0.5625rem; font-weight: 600; }
 .gallery-caption strong {
   font: 500 19px var(--serif);
   line-height: 1.35;
@@ -1461,11 +1476,11 @@ a {
   gap: 4px;
 }
 .menu-row strong {
-  font: 500 14px var(--serif);
+  font: 500 16px var(--serif);
   color: #43483d;
 }
 .menu-row span {
-  font-size: 0.5625rem;
+  font-size: 0.75rem;
   color: #929185;
 }
 .menu-row .menu-price {
@@ -1615,6 +1630,8 @@ a {
   font: 500 14px var(--serif);
   color: #42483c;
 }
+.schedule-title-line { display: block; }
+.schedule-location { display: inline-flex; align-items: center; gap: 3px; width: fit-content; margin: 0 0 4px; padding: 3px 6px; border: 1px solid #dfe5d8; border-radius: 999px; background: #f2f4ee; color: #65745b; font-size: 0.5rem; font-weight: 500; line-height: 1; }
 .timeline-item p {
   font-size: 0.5625rem;
   color: #929185;
@@ -1650,7 +1667,7 @@ a {
   letter-spacing: 1.1px;
 }
 .venue-map {
-  height: 324px;
+  height: 390px;
   margin-top: 13px;
   background-color: #f7f5ee;
   background-image:
@@ -1659,11 +1676,9 @@ a {
   background-size: 25px 25px;
   border: 1px solid #dcd9ce;
   position: relative;
-  padding: 17px;
-  display: grid;
-  grid-template-columns: 1fr 1.25fr;
-  grid-template-rows: 1fr 1fr;
-  gap: 9px;
+  padding: 16px;
+  display: block;
+  overflow: hidden;
 }
 .map-zone {
   border: 1px solid #d4d2c7;
@@ -1673,6 +1688,9 @@ a {
   justify-content: center;
   gap: 7px;
   position: relative;
+  z-index: 1;
+  padding: 16px;
+  text-align: center;
 }
 .map-zone > span {
   font-size: 0.4375rem;
@@ -1691,27 +1709,58 @@ a {
   color: #596251;
 }
 .zone-museum {
-  grid-row: 1/3;
-  background: #e3e8dc;
+  position: absolute;
+  inset: 29% auto 0 0;
+  width: 43%;
+  background: #354b3e;
+  border-color: #354b3e;
 }
+.zone-museum > span { top: 8%; left: 10%; color: #e1e0d5; }
+.zone-museum svg, .zone-museum small { color: #f4f1e8; }
 .zone-hall {
-  background: #f1e5dc;
+  position: absolute;
+  left: 48%;
+  bottom: 0;
+  width: 34%;
+  height: 33%;
+  background: #ecd9cb;
+  border-color: #ecd9cb;
 }
 .zone-stage {
-  background: #e7e0d7;
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 34%;
+  height: 34%;
+  background: #f7f5ee;
+  border: 1px solid #687660;
 }
 .zone-stage svg {
-  color: #a75f47;
+  color: #354b3e;
 }
+.zone-hall > span, .zone-stage > span { position: static; color: inherit; font-weight: 700; letter-spacing: 0; font-size: 0.5625rem; }
+.zone-hall > span { color: #8f4e38; }
+.zone-stage > span { color: #354b3e; }
+.zone-hall small, .zone-stage small { display: none; }
+.map-route { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.map-route-line { fill: none; stroke: #bd694c; stroke-width: 2.5; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.map-route-line marker path { fill: #bd694c; }
+.map-route-start { fill: #bd694c; }
 .map-entrance {
   position: absolute;
-  bottom: -8px;
-  left: 42%;
-  background: #eae8df;
-  padding: 3px 12px;
-  color: #7c7d70;
-  font-size: 0.4375rem;
-  letter-spacing: 1px;
+  z-index: 3;
+  left: 3%;
+  top: 50%;
+  bottom: auto;
+  padding: 9px 6px;
+  border-radius: 20px;
+  background: #bd694c;
+  color: white;
+  font-size: 0.5rem;
+  font-weight: 700;
+  writing-mode: vertical-rl;
+  transform: translateY(-50%) rotate(-90deg);
+  transform-origin: center;
 }
 .map-legend {
   display: flex;
@@ -2139,9 +2188,11 @@ a {
   .teaser-image {
     width: 100%;
     opacity: 0.38;
+    background-position: center top;
+    background-size: auto 115%;
     background-image:
       linear-gradient(90deg, #33483b 0%, #33483b88 70%),
-      url("https://images.unsplash.com/photo-1511632765486-a01980e01a18?auto=format&fit=crop&w=1000&q=80");
+      url("/family-meeting-venue.jpg");
   }
   .teaser-content {
     padding-top: 18px;
@@ -2150,10 +2201,19 @@ a {
     font-size: 3.1875rem;
   }
   .teaser-time {
+    top: auto;
     left: 8%;
     right: auto;
     bottom: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+    text-shadow: 0 1px 5px rgba(0, 0, 0, 0.9);
   }
+  .teaser-time span { text-shadow: inherit; }
   .menu-teaser {
     padding: 78px 7%;
   }
@@ -2430,10 +2490,10 @@ a {
     padding: 20px 16px;
   }
   .menu-row strong {
-    font-size: 0.8125rem;
+    font-size: 0.9375rem;
   }
   .menu-row span {
-    font-size: 0.5rem;
+    font-size: 0.75rem;
   }
   .guest-content {
     padding-left: 4%;
@@ -2471,11 +2531,11 @@ a {
   gap: 4px;
 }
 .public-menu-item strong {
-  font: 500 13px var(--serif);
+  font: 500 16px var(--serif);
   color: #43483d;
 }
 .public-menu-item small {
-  font-size: 0.5625rem;
+  font-size: 0.75rem;
   color: #929185;
 }
 .public-menu-item b {
@@ -2987,24 +3047,19 @@ a {
    --pitch — крок між рядами, --row0 — центр першого ряду, --col-a / --col-b — осі колонок.
    Прохід біля входу (рядок 3) лишається порожнім у колонці A. */
 /* Позиції відтворюють оновлений план з board.pdf у відсотках ширини й висоти зали. */
-.floor-table-01 { --table-x: 45.6%; --table-y: 41%; }
-.floor-table-02 { --table-x: 45.6%; --table-y: 33.5%; }
-.floor-table-03 { --table-x: 18%; --table-y: 25.7%; --table-angle: 0deg; width: 24%; }
-.floor-table-04 { --table-x: 18%; --table-y: 17.8%; --table-angle: 38deg; }
-.floor-table-05 { --table-x: 18%; --table-y: 10.7%; --table-angle: 38deg; }
-.floor-table-06 { --table-x: 17.7%; --table-y: 3.5%; --table-angle: 0deg; width: 24%; }
-.floor-table-07 { --table-x: 84.3%; --table-y: 33.7%; }
-.floor-table-08 { --table-x: 84.3%; --table-y: 40.8%; }
-.floor-table-09 { --table-x: 84.3%; --table-y: 48.2%; }
-.floor-table-10 { --table-x: 84.3%; --table-y: 55.4%; }
-.floor-table-11 { --table-x: 84.3%; --table-y: 62.5%; }
-.floor-table-12 { --table-x: 45.6%; --table-y: 93.3%; }
-.floor-table-13 { --table-x: 14.5%; --table-y: 91%; --table-angle: 90deg; }
-.floor-table-14 { --table-x: 14.5%; --table-y: 80.2%; --table-angle: 90deg; }
-.floor-table-15 { --table-x: 45.6%; --table-y: 75%; }
-.floor-table-16 { --table-x: 45.6%; --table-y: 67.5%; }
-.floor-table-17 { --table-x: 45.6%; --table-y: 60%; }
-.floor-table-18 { --table-x: 45.6%; --table-y: 51.8%; }
+.floor-table-01 { --table-x: 84.3%; --table-y: 33.7%; }
+.floor-table-02 { --table-x: 84.3%; --table-y: 40.8%; }
+.floor-table-03 { --table-x: 84.3%; --table-y: 48.2%; }
+.floor-table-04 { --table-x: 84.3%; --table-y: 55.4%; }
+.floor-table-05 { --table-x: 84.3%; --table-y: 62.5%; }
+.floor-table-06 { --table-x: 45.6%; --table-y: 93.3%; --table-angle: 0deg; }
+.floor-table-07 { --table-x: 45.6%; --table-y: 82.5%; }
+.floor-table-08 { --table-x: 45.6%; --table-y: 75%; }
+.floor-table-09 { --table-x: 45.6%; --table-y: 67.5%; }
+.floor-table-10 { --table-x: 45.6%; --table-y: 60%; }
+.floor-table-11 { --table-x: 45.6%; --table-y: 51.8%; }
+.floor-table-12 { --table-x: 45.6%; --table-y: 41%; }
+.floor-table-13 { --table-x: 45.6%; --table-y: 33.5%; }
 .selected-table-summary { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; padding-top: 7px; color: #4f6448; font-size: 0.6875rem; }
 .selected-table-summary > span { display: inline-flex; align-items: center; gap: 6px; }
 .selected-table-summary .button { min-height: 43px; }
@@ -3217,6 +3272,13 @@ a {
   max-height: min(75vh, 620px);
   background: #18231d;
 }
+.trailer-embed {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border: 0;
+  background: #18231d;
+}
 .venue-map.image-map {
   display: flex;
   align-items: center;
@@ -3248,11 +3310,20 @@ a {
   margin-top: 20px;
 }
 .public-timeline-row {
+  position: relative;
   display: grid;
-  grid-template-columns: 54px 1fr;
-  gap: 14px;
+  grid-template-columns: 54px 12px 1fr;
+  gap: 10px;
   padding: 13px 0;
-  border-top: 1px solid #e6e3d8;
+}
+.public-timeline-row:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 70px;
+  top: 25px;
+  bottom: -13px;
+  width: 1px;
+  background: #e2e0d7;
 }
 .public-timeline-row time {
   font-size: 0.625rem;
@@ -3264,6 +3335,19 @@ a {
   flex-direction: column;
   gap: 4px;
 }
+.public-timeline-row > .public-schedule-event { align-items: flex-start; gap: 4px; }
+.public-timeline-dot {
+  position: relative;
+  z-index: 1;
+  width: 8px;
+  height: 8px;
+  margin-top: 4px;
+  border: 2px solid #fffefa;
+  border-radius: 50%;
+  background: #d3a080;
+  box-shadow: 0 0 0 1px #d3a080;
+}
+.public-schedule-event .schedule-location { margin: -4px 0 2px; }
 .public-timeline-row strong {
   font: 500 15px var(--serif);
   color: #42483c;
@@ -3564,6 +3648,7 @@ a {
 .waiter-form label {
   margin: 13px 0 10px;
 }
+.waiter-location-label { margin: 12px 0 2px; color: #68745f; font-size: 0.625rem; font-weight: 600; }
 .waiter-items {
   max-height: 340px;
   overflow: auto;
@@ -4879,9 +4964,10 @@ a {
     line-height: 1.45;
   }
   .public-timeline-row {
-    grid-template-columns: 48px 1fr;
+    grid-template-columns: 48px 12px 1fr;
     gap: 10px;
   }
+  .public-timeline-row:not(:last-child)::after { left: 64px; }
   .public-timeline-row strong {
     font-size: 1rem;
   }
@@ -4889,6 +4975,7 @@ a {
     font-size: 0.75rem;
     line-height: 1.45;
   }
+  .public-schedule-event .schedule-location { font-size: 0.5625rem; line-height: 1; }
   .public-hours,
   .public-zones {
     font-size: 0.6875rem;
@@ -5248,7 +5335,7 @@ a {
 .guest-center-menu-note p,
 .public-menu-locations > section > p {
   color: #79796e;
-  font-size: 0.6875rem;
+  font-size: 0.8125rem;
   line-height: 1.7;
 }
 .guest-center-menu {
@@ -5478,6 +5565,18 @@ a {
 @media (max-width: 760px) {
   :root {
     font-size: 112.5%;
+  }
+  .gallery-caption {
+    min-height: 0;
+  }
+  .gallery-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gallery-card:nth-child(n + 3) {
+    display: block;
+  }
+  .gallery-photo {
+    height: clamp(220px, 68vw, 380px);
   }
   .section-kicker,
   .guest-date,

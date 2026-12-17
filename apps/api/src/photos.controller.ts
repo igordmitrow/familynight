@@ -2,10 +2,10 @@ import { BadRequestException, Body, ConflictException, Controller, ForbiddenExce
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Request, Response } from 'express';
 import { memoryStorage } from 'multer';
-import { In } from 'typeorm';
+import { In, IsNull } from 'typeorm';
 import { GuestAuthService } from './guest-auth.service.js';
 import { DatabaseService } from './database.service.js';
-import { Guest, PhotoLike, PhotoStatus, PhotoSubmission } from './entities.js';
+import { Guest, GuestCoupleMember, PhotoLike, PhotoStatus, PhotoSubmission, RiddleAssignment } from './entities.js';
 import { ImageStoreService } from './image-store.service.js';
 import { PushService } from './push.controller.js';
 import { assignmentForGuest, guestCoupleMap } from './couples.js';
@@ -26,8 +26,15 @@ async function hasSolvedRiddle(db: DatabaseService, guestIds: string[]) {
        SELECT 1
        FROM "PhotoSubmission" photo
        LEFT JOIN "RiddleAssignment" assignment ON assignment."id" = photo."assignmentId"
+       LEFT JOIN "GuestCoupleMember" owner_member ON owner_member."coupleId" = assignment."ownerCoupleId"
+       LEFT JOIN "GuestCoupleMember" target_member ON target_member."coupleId" = assignment."targetCoupleId"
        WHERE photo."status" = $2
-         AND (photo."guestId" = ANY($1::text[]) OR assignment."targetGuestIds" && $1::text[])
+         AND (
+           photo."guestId" = ANY($1::text[])
+           OR assignment."targetGuestIds" && $1::text[]
+           OR owner_member."guestId" = ANY($1::text[])
+           OR target_member."guestId" = ANY($1::text[])
+         )
      ) AS solved`,
     [guestIds, PhotoStatus.APPROVED],
   );
@@ -67,7 +74,7 @@ export class PhotosController {
       this.db.repo(PhotoSubmission).findOne({ where: { guestId: In(guestIds) }, order: { submittedAt: 'DESC' }, select: { id: true, status: true, submittedAt: true, reviewedAt: true } }),
       hasSolvedRiddle(this.db, guestIds),
     ]);
-    return photo ? { ...photo, hasSolved } : { status: 'NONE', submittedAt: null, reviewedAt: null, hasSolved: false };
+    return photo ? { ...photo, hasSolved } : { status: 'NONE', submittedAt: null, reviewedAt: null, hasSolved };
   }
   @Get() async gallery(@Req() request: Request) {
     const guestId = await this.auth.guestIdFromRequest(request);
@@ -81,7 +88,40 @@ export class PhotosController {
       ? (await this.db.repo(PhotoLike).find({ where: { guestId, photoId: In(photoIds) }, select: { photoId: true } })).map((like) => like.photoId)
       : []);
     const riddleReleased = isRiddleReleased();
-    const targetIds = riddleReleased ? [...new Set(records.flatMap((photo) => photo.assignment?.targetGuestIds ?? []))] : [];
+    const participantIds = riddleReleased
+      ? [...new Set(records.flatMap((photo) => [photo.guestId, ...(photo.assignment?.targetGuestIds ?? [])]))]
+      : [];
+    const memberships = participantIds.length
+      ? await this.db.repo(GuestCoupleMember).find({ where: { guestId: In(participantIds) } })
+      : [];
+    const coupleIds = [...new Set(memberships.map((membership) => membership.coupleId))];
+    const relatedAssignments = participantIds.length
+      ? await this.db.repo(RiddleAssignment).find({
+          where: [
+            { guestId: In(participantIds), active: true, ownerCoupleId: IsNull() },
+            ...(coupleIds.length ? [{ ownerCoupleId: In(coupleIds), active: true }] : []),
+          ],
+        })
+      : [];
+    const membershipByGuest = new Map(memberships.map((membership) => [membership.guestId, membership]));
+    const assignmentForParticipant = (id: string) => {
+      const membership = membershipByGuest.get(id);
+      const shared = membership && relatedAssignments.find((assignment) => assignment.ownerCoupleId === membership.coupleId);
+      return shared ?? relatedAssignments.find((assignment) => assignment.guestId === id && assignment.ownerCoupleId === null) ?? null;
+    };
+    const riddlesByPhoto = new Map<string, RiddleAssignment[]>();
+    for (const photo of records) {
+      const riddles: RiddleAssignment[] = photo.assignment ? [photo.assignment] : [];
+      for (const targetId of photo.assignment?.targetGuestIds ?? []) {
+        const counterpart = assignmentForParticipant(targetId);
+        if (counterpart && !riddles.some((riddle) => riddle.id === counterpart.id)) riddles.push(counterpart);
+        if (riddles.length === 2) break;
+      }
+      riddlesByPhoto.set(photo.id, riddles.slice(0, 2));
+    }
+    const targetIds = riddleReleased
+      ? [...new Set([...riddlesByPhoto.values()].flatMap((riddles) => riddles.flatMap((riddle) => riddle.targetGuestIds ?? [])))]
+      : [];
     const targets = targetIds.length
       ? await this.db.repo(Guest).find({ where: { id: In(targetIds) }, select: { id: true, displayName: true, familyName: true } })
       : [];
@@ -96,6 +136,10 @@ export class PhotosController {
         riddleText: p.assignment.riddleText,
         targetNames: (p.assignment.targetGuestIds ?? []).map((id) => namesById.get(id)).filter((name): name is string => Boolean(name)),
       } : null,
+      riddles: (riddlesByPhoto.get(p.id) ?? []).map((riddle) => ({
+        riddleText: riddle.riddleText,
+        targetNames: (riddle.targetGuestIds ?? []).map((id) => namesById.get(id)).filter((name): name is string => Boolean(name)),
+      })),
       guest: { displayName: p.guest.displayName },
     }));
   }
@@ -157,7 +201,19 @@ export class PhotoModerationController {
     if (previousStatus !== photo.status) {
       const approved = photo.status === PhotoStatus.APPROVED;
       const partnerId = (await guestCoupleMap(this.db)).get(photo.guestId);
-      const recipients = [...new Set([photo.guestId, ...(partnerId ? [partnerId] : [])])];
+      const assignment = photo.assignmentId
+        ? await this.db.repo(RiddleAssignment).findOneBy({ id: photo.assignmentId })
+        : null;
+      const coupleIds = [assignment?.ownerCoupleId, assignment?.targetCoupleId].filter((id): id is string => Boolean(id));
+      const coupleMembers = coupleIds.length
+        ? await this.db.repo(GuestCoupleMember).find({ where: { coupleId: In(coupleIds) }, select: { guestId: true } })
+        : [];
+      const recipients = [...new Set([
+        photo.guestId,
+        ...(partnerId ? [partnerId] : []),
+        ...(approved ? assignment?.targetGuestIds ?? [] : []),
+        ...coupleMembers.map((member) => member.guestId),
+      ])];
       const results = await Promise.all(recipients.map((recipient) => this.push.notifyGuest(recipient, approved ? 'Фото схвалено' : 'Результат перевірки фото', approved ? 'Ваше спільне фото схвалили й додали до галереї.' : 'Організатор переглянув спільне фото. Перевірте результат у гостьовому кабінеті.', '/?tab=mission')));
       push = results.reduce((total, result) => ({ sent: total.sent + result.sent, failed: total.failed + result.failed, subscriptions: total.subscriptions + result.subscriptions }), push);
     }

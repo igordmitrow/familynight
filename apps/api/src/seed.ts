@@ -35,19 +35,23 @@ async function main() {
   for (const row of menuRows) await menu.save(menu.create({ ...(await menu.findOneBy({ id: row.id })), ...row }));
   await menu.update(['demo-menu-varenyky', 'demo-menu-borshch', 'demo-menu-cutlet', 'demo-menu-honeycake', 'demo-menu-cheesecake'], { available: false });
   const cafe = source.getRepository(CafeTable); let cafeTable = await cafe.findOneBy({ qrToken: 'DEMO-QR-HALL-01' });
-  if (!cafeTable) cafeTable = cafe.create({ id: 'demo-cafe-table-1', qrToken: 'DEMO-QR-HALL-01', label: 'Зала · стіл 1', zone: 'Велика зала' });
-  cafeTable.label = 'Зала · стіл 1'; cafeTable.zone = 'Велика зала'; cafeTable.active = true; await cafe.save(cafeTable);
+  if (!cafeTable) cafeTable = cafe.create({ id: 'demo-cafe-table-1', qrToken: 'DEMO-QR-HALL-01', label: 'Кав’ярня · стіл 1', zone: 'Гостьовий центр' });
+  cafeTable.label = 'Кав’ярня · стіл 1'; cafeTable.zone = 'Гостьовий центр'; cafeTable.active = true; await cafe.save(cafeTable);
   const dining = source.getRepository(DiningTable);
-  const newNumberByOldNumber = [6, 1, 2, 7, 8, 9, 10, 11, 12, 15, 16, 17, 13, 18, 14, 3, 4, 5];
-  const floorTables: [string, string][] = newNumberByOldNumber.map((newNumber, index) => [
-    index === 0 ? 'demo-dining-table-1' : `dining-floor-${String(index + 1).padStart(2, '0')}`,
-    `Стіл ${String(newNumber).padStart(2, '0')}`,
+  const floorTableIds = [4, 5, 6, 7, 8, 9, 16, 10, 11, 12, 14, 2, 3];
+  const floorTables: [string, string][] = floorTableIds.map((oldNumber, index) => [
+    `dining-floor-${String(oldNumber).padStart(2, '0')}`,
+    `Стіл ${String(index + 1).padStart(2, '0')}`,
   ]);
   for (const [id, label] of floorTables) {
     let table = await dining.findOneBy({ id });
     if (!table) table = dining.create({ id, label, capacity: 10 });
     table.label = label; table.capacity = 10; table.active = true; await dining.save(table);
   }
+  await dining.update(
+    ['demo-dining-table-1', 'dining-floor-13', 'dining-floor-15', 'dining-floor-17', 'dining-floor-18'],
+    { active: false },
+  );
   const schedule = source.getRepository(ScheduleItem);
   const program = [
     ['demo-schedule-1600', 'Зустрічаємось', 'Вітання, кава та перші обійми.', '2026-11-07T14:00:00.000Z', 'Вхід'],
