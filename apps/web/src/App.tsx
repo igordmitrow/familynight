@@ -2333,7 +2333,7 @@ function App() {
                 </div>
               </div>
               <div className="hero-art">
-                <div className="hero-image" />
+                <div className="hero-image" style={{ backgroundImage: `url("${appPath("bethel-team-photo.jpg")}")` }} />
                 <div className="image-wash" />
                 <div className="sun-disc" />
                 <div className="hero-stamp">
@@ -2406,7 +2406,7 @@ function App() {
                 </button>
               </div>
               <div className="teaser-time">
-                <Clock3 size={16} /> ДЕНЬ ЗУСТРІЧІ <span>16:00 — 22:00</span>
+                <Clock3 size={16} /> ДЕНЬ ЗУСТРІЧІ <span>11:00 — 21:00</span>
               </div>
             </section>
 
@@ -2988,7 +2988,7 @@ function App() {
               )}
               {tab === "menu" && (
                 <>
-                  <div className="welcome-line">
+                  <div className="welcome-line menu-welcome-line">
                     <div>
                       <div className="section-kicker">
                         ДВА МІСЦЯ · ДВА МЕНЮ
@@ -2997,6 +2997,11 @@ function App() {
                         Смак <em>зустрічі.</em>
                       </h1>
                     </div>
+                    <img
+                      className="menu-brand-logo"
+                      src={appPath("cafe-family-night-2027.png")}
+                      alt="Сила поколінь — Сімейний вечір 2027"
+                    />
                   </div>
                   <p className="page-intro">
                     Два меню для різних частин нашого вечора.
@@ -3101,7 +3106,7 @@ function App() {
                             <button className="button button-dark website-submit" type="button" disabled={!riddleUnlocked || orderSending} onClick={() => void submitWebsiteOrder()}>{orderSending ? "Надсилаємо…" : "Підтвердити замовлення"}</button>
                           </section>
                         )}
-                        {!riddleUnlocked && <p className="website-order-unavailable" role="status">Самостійне замовлення на сайті відкриється 19 грудня об 11:00.</p>}
+                        {!riddleUnlocked && location.key === "GUEST_CENTER" && <p className="website-order-unavailable" role="status">Самостійне замовлення на сайті відкриється 19 грудня об 11:00.</p>}
                       </section>
                     ))}
                   </div>
@@ -3645,9 +3650,16 @@ function App() {
               <X size={19} />
             </button>
             <div className="public-menu-intro">
-              <div className="section-kicker">СМАКИ НАШОЇ ЗУСТРІЧІ</div>
-              <h2>Меню <em>вечора.</em></h2>
-              <p>Обирай до смаку й приходь трохи раніше — буде час посидіти разом.</p>
+              <div className="public-menu-intro-copy">
+                <div className="section-kicker">СМАКИ НАШОЇ ЗУСТРІЧІ</div>
+                <h2>Меню <em>вечора.</em></h2>
+                <p>Обирай до смаку й приходь трохи раніше — буде час посидіти разом.</p>
+              </div>
+              <img
+                className="menu-brand-logo"
+                src={appPath("cafe-family-night-2027.png")}
+                alt="Сила поколінь — Сімейний вечір 2027"
+              />
             </div>
             <div className="menu-location-switch public-menu-location-switch" role="group" aria-label="Оберіть місце меню">
               {menuLocations.map((location) => (
@@ -3749,13 +3761,6 @@ function App() {
               {scheduleData?.cafeHours?.label ?? "Кав’ярня відкрита"}
               <strong>{cafeHoursText}</strong>
             </div>
-            <div className="public-zones">
-              <MapPin size={15} />
-              <span>
-                Кав’ярня з офіціантом — у музейній зоні. У великій залі замовляй
-                зі столу за QR-кодом. Фотозони — біля головної зали.
-              </span>
-            </div>
             {scheduleData?.venueMap?.imageUrl && (
               <img
                 className="public-map-image"
@@ -3786,11 +3791,11 @@ function App() {
                 controls
                 autoPlay
                 playsInline
-                poster="https://images.unsplash.com/photo-1511895426328-dc8714191300?auto=format&fit=crop&w=1400&q=85"
+                poster={appPath("bethel-team-photo.jpg")}
               />
             ) : (
               <div className="trailer-placeholder">
-                <div className="trailer-image" />
+                <div className="trailer-image" style={{ background: `linear-gradient(#26382d77, #26382d77), url("${appPath("bethel-team-photo.jpg")}") center 68% / cover` }} />
                 <button
                   className="trailer-play"
                   aria-label="Трейлер ще не додано"
