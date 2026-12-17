@@ -174,7 +174,7 @@ a {
 }
 .eyebrow,
 .section-kicker {
-  font-size: 0.5625rem;
+  font-size: 0.6875rem;
   font-weight: 700;
   letter-spacing: 1.75px;
   color: #838475;
@@ -243,12 +243,12 @@ a {
   gap: 10px;
   text-align: left;
   color: #40433a;
-  font-size: 0.625rem;
+  font-size: 0.75rem;
   font-weight: 600;
 }
 .play-link small {
   display: block;
-  font-size: 0.5rem;
+  font-size: 0.75rem;
   color: #929186;
   font-weight: 400;
   margin-top: 4px;
@@ -274,7 +274,7 @@ a {
   gap: 8px;
   margin-top: 48px;
   color: #838377;
-  font-size: 0.5625rem;
+  font-size: 0.8125rem;
   letter-spacing: 0.2px;
 }
 .hero-meta svg {
@@ -1710,21 +1710,21 @@ a {
 }
 .zone-museum {
   position: absolute;
-  inset: 29% auto 0 0;
+  inset: 20% auto 0 0;
   width: 43%;
-  background: #354b3e;
-  border-color: #354b3e;
+  background: #e2e8dc;
+  border-color: #cbd5c5;
 }
-.zone-museum > span { top: 8%; left: 10%; color: #e1e0d5; }
-.zone-museum svg, .zone-museum small { color: #f4f1e8; }
+.zone-museum > span { top: 8%; left: 10%; color: #69745b; }
+.zone-museum svg, .zone-museum small { color: #465341; }
 .zone-hall {
   position: absolute;
   left: 48%;
   bottom: 0;
   width: 34%;
   height: 33%;
-  background: #ecd9cb;
-  border-color: #ecd9cb;
+  background: #f2e5dc;
+  border-color: #ead6ca;
 }
 .zone-stage {
   position: absolute;
@@ -1732,20 +1732,20 @@ a {
   right: 0;
   width: 34%;
   height: 34%;
-  background: #f7f5ee;
-  border: 1px solid #687660;
+  background: #f2eddd;
+  border: 1px solid #dfd4b9;
 }
 .zone-stage svg {
-  color: #354b3e;
+  color: #596a51;
 }
 .zone-hall > span, .zone-stage > span { position: static; color: inherit; font-weight: 700; letter-spacing: 0; font-size: 0.5625rem; }
-.zone-hall > span { color: #8f4e38; }
-.zone-stage > span { color: #354b3e; }
+.zone-hall > span { color: #925d49; }
+.zone-stage > span { color: #596a51; }
 .zone-hall small, .zone-stage small { display: none; }
 .map-route { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
-.map-route-line { fill: none; stroke: #bd694c; stroke-width: 2.5; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
-.map-route-line marker path { fill: #bd694c; }
-.map-route-start { fill: #bd694c; }
+.map-route-line { fill: none; stroke: #b87256; stroke-width: 2.5; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.map-route-line marker path { fill: #b87256; }
+.map-route-start { fill: #b87256; }
 .map-entrance {
   position: absolute;
   z-index: 3;
@@ -1754,7 +1754,7 @@ a {
   bottom: auto;
   padding: 9px 6px;
   border-radius: 20px;
-  background: #bd694c;
+  background: #b87256;
   color: white;
   font-size: 0.5rem;
   font-weight: 700;
@@ -2148,7 +2148,7 @@ a {
     padding: 13px;
   }
   .play-link {
-    font-size: 0.5625rem;
+    font-size: 0.6875rem;
   }
   .play-circle {
     height: 30px;
@@ -2447,7 +2447,7 @@ a {
     gap: 11px;
   }
   .play-link small {
-    font-size: 0.4375rem;
+    font-size: 0.6875rem;
   }
   .section-pad {
     padding-left: 6%;
@@ -4858,7 +4858,7 @@ a {
     right: 7%;
   }
   .hero-meta {
-    font-size: 0.5rem;
+    font-size: 0.75rem;
     gap: 5px;
   }
   .menu-head {
