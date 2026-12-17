@@ -631,6 +631,38 @@ a {
   transform: scale(0.9);
   transform-origin: left center;
 }
+.support-button {
+  display: none;
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 46px;
+  padding: 0 17px;
+  border: 1px solid #d4dfcf;
+  border-radius: 999px;
+  background: #e8eee1;
+  color: #40513c;
+  box-shadow: 0 5px 18px #313a2b1c;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition:
+    background 0.18s ease,
+    opacity 0.28s ease,
+    transform 0.38s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.support-button:hover {
+  background: #dce7d3;
+  transform: translateY(-2px);
+}
+.support-button:focus-visible {
+  outline: 3px solid #a66f55;
+  outline-offset: 3px;
+}
 .app-shell {
   min-height: 100vh;
   display: grid;
