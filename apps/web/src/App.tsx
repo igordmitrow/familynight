@@ -3244,11 +3244,11 @@ function App() {
                                   />
                                   {activeGuestInput === index && (
                                     <div className="guest-search-options" role="listbox">
-                                      {guestDirectory.filter((person) => normalizeGuestText(person.fullName).includes(normalizeGuestText(name)) || normalizeGuestText(person.login).includes(normalizeGuestText(name)) || normalizeGuestText(person.firstName).includes(normalizeGuestText(name))).filter((person) => !bookingNames.some((chosen, chosenIndex) => chosenIndex !== index && bookingPerson(chosen)?.id === person.id)).slice(0, 8).map((person) => (
+                                      {guestDirectory.filter((person) => normalizeGuestText(person.fullName).includes(normalizeGuestText(name)) || normalizeGuestText(person.login).includes(normalizeGuestText(name)) || normalizeGuestText(person.firstName).includes(normalizeGuestText(name))).filter((person) => !bookingNames.some((chosen, chosenIndex) => chosenIndex !== index && bookingPerson(chosen)?.id === person.id)).sort((a, b) => (a.familyName ?? "").localeCompare(b.familyName ?? "", "uk-UA") || a.firstName.localeCompare(b.firstName, "uk-UA")).slice(0, 8).map((person) => (
                                         <button key={person.id} type="button" role="option" onClick={() => {
                                           selectBookingGuest(index, person.fullName);
                                           setActiveGuestInput(null);
-                                        }}>{person.fullName} <small>· {person.login}</small></button>
+                                        }}>{[person.familyName, person.firstName].filter(Boolean).join(" ")} <small>· {person.login}</small></button>
                                       ))}
                                       {guestDirectory.filter((person) => normalizeGuestText(person.fullName).includes(normalizeGuestText(name)) || normalizeGuestText(person.login).includes(normalizeGuestText(name)) || normalizeGuestText(person.firstName).includes(normalizeGuestText(name))).length === 0 && <small>Користувача не знайдено</small>}
                                     </div>
