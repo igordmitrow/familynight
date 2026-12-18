@@ -154,7 +154,7 @@ const API = import.meta.env.VITE_API_URL ?? "http://localhost:3000/api";
 const APP_BASE = import.meta.env.BASE_URL;
 const DINING_MENU_RELEASE_AT = new Date("2026-12-19T17:00:00+02:00").getTime();
 const appPath = (path = "") => `${APP_BASE}${path}`;
-const TRAILER_URL = import.meta.env.VITE_TRAILER_URL || "https://youtu.be/XJXOCJG02DU";
+const TRAILER_URL = import.meta.env.VITE_TRAILER_URL || "https://youtu.be/pN6t7Cv7hJo";
 const TRAILER_VIDEO_ID = (() => {
   try {
     const url = new URL(TRAILER_URL);
@@ -245,7 +245,7 @@ const allergenInfo = (allergens: string[] | null) => allergens?.length
   : "Інформація про алергени не вказана — уточніть у персоналу.";
 
 const menuLocations = [
-  { key: "GUEST_CENTER" as const, title: "Кавʼярня в Гостьовому центрі", time: "Субота · 11:00–16:00", description: "Затишне місце, щоб поспілкуватися й перекусити." },
+  { key: "GUEST_CENTER" as const, title: "Кавʼярня в Гостьовому центрі", time: "Субота · 11:00–16:00", description: "Затишне місце з вільною розсадкою, щоб поспілкуватися й перекусити." },
   { key: "DINING_HALL" as const, title: "Їдальня", time: "Субота · 17:00–21:00", description: "Основна частина вечора — спільна вечеря та програма." },
 ];
 const diningMenuTeasers = [
@@ -2532,7 +2532,7 @@ function App() {
               }
               onClick={() => setTab("reservation")}
             >
-              <CalendarDays size={17} /> Їдальня
+              <CalendarDays size={17} /> Бронювання
             </button>
             <button
               className={tab === "orders" ? "side-link active" : "side-link"}
@@ -2625,7 +2625,7 @@ function App() {
                 onClick={() => setTab("reservation")}
               >
                 <CalendarDays size={15} />
-                Їдальня
+                Бронювання
               </button>
               <button
                 className={tab === "orders" ? "active" : ""}
@@ -2643,7 +2643,7 @@ function App() {
                   <h1>Загадка відкриється <em>19 грудня об 11:00.</em></h1>
                   <div className="riddle-waiting-explainer">
                     <div className="riddle-waiting-explainer-heading"><Sparkles size={15} /><span>ЩО ТАКЕ ЗАГАДКА</span></div>
-                    <p>Це коротка загадка про людину або пару з нашої родини. Розгадай її й знайди їх на зустрічі. Зроби з ними спільне фото у фотозоні Гостьового центру або їдальні та додай його нижче.</p>
+                    <p>Це коротка загадка про людину або пару з нашої родини. Розгадай її й знайди їх на зустрічі. Зроби з ними спільне фото у фотозоні Гостьового центру. <br />Виконай завдання й отримай не лише теплий спогад, а й особливий солодкий приз у барі кав'ярні — маленьку подорож у дитинство зі смаком ностальгії!</p>
                   </div>
                   <div className="riddle-waiting-before">
                     <div className="section-kicker">А ДО ТОГО ЧАСУ</div>
