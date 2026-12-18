@@ -3084,14 +3084,14 @@ a {
 .floor-table-03 { --table-x: 84.3%; --table-y: 48.2%; }
 .floor-table-04 { --table-x: 84.3%; --table-y: 55.4%; }
 .floor-table-05 { --table-x: 84.3%; --table-y: 62.5%; }
-.floor-table-06 { --table-x: 45.6%; --table-y: 93.3%; --table-angle: 0deg; }
-.floor-table-07 { --table-x: 45.6%; --table-y: 82.5%; }
-.floor-table-08 { --table-x: 45.6%; --table-y: 75%; }
-.floor-table-09 { --table-x: 45.6%; --table-y: 67.5%; }
-.floor-table-10 { --table-x: 45.6%; --table-y: 60%; }
-.floor-table-11 { --table-x: 45.6%; --table-y: 51.8%; }
-.floor-table-12 { --table-x: 45.6%; --table-y: 41%; }
-.floor-table-13 { --table-x: 45.6%; --table-y: 33.5%; }
+.floor-table-06 { --table-x: 45.6%; --table-y: 82.5%; }
+.floor-table-07 { --table-x: 45.6%; --table-y: 75%; }
+.floor-table-08 { --table-x: 45.6%; --table-y: 67.5%; }
+.floor-table-09 { --table-x: 45.6%; --table-y: 60%; }
+.floor-table-10 { --table-x: 45.6%; --table-y: 52.5%; }
+.floor-table-11 { --table-x: 45.6%; --table-y: 41%; }
+.floor-table-12 { --table-x: 45.6%; --table-y: 33.5%; }
+.floor-table-13 { --table-x: 45.6%; --table-y: 26%; }
 .selected-table-summary { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; padding-top: 7px; color: #4f6448; font-size: 0.6875rem; }
 .selected-table-summary > span { display: inline-flex; align-items: center; gap: 6px; }
 .selected-table-summary .button { min-height: 43px; }
