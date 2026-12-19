@@ -1831,7 +1831,7 @@ function App() {
           setGalleryPage((page) => page + 1);
         }
       }
-    }, { rootMargin: "400px" });
+    }, { rootMargin: "1000px" });
     observer.observe(target);
     return () => observer.disconnect();
   }, [tab, galleryLoading, galleryLoadingMore, galleryHasMore, galleryPhotos.length, galleryError, galleryPage]);
