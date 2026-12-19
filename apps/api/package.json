@@ -13,7 +13,7 @@
     "db:migrate": "node --import tsx ../../node_modules/typeorm/cli.js migration:run -d src/data-source.ts",
     "db:photo-previews": "node --import tsx src/backfill-photo-previews.ts",
     "db:photo-previews:regenerate": "node --import tsx src/regenerate-photo-previews.ts",
-    "db:photo-previews:regenerate-third": "node --import tsx src/regenerate-photo-previews.ts --third-size"
+    "db:photo-previews:regenerate-third": "node --import tsx src/regenerate-photo-previews.ts --third-size --missing-only"
   },
   "dependencies": {
     "@nestjs/common": "latest",

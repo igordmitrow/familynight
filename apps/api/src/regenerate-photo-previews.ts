@@ -20,15 +20,16 @@ async function compressForTelegram(buffer: Buffer): Promise<Buffer> {
 
 async function main() {
   const preferredSizeIndex = process.argv.includes('--third-size') ? 2 : 1;
+  const missingOnly = process.argv.includes('--missing-only');
   await dataSource.initialize();
   const imageStore = new ImageStoreService();
   let completed = 0;
   let failed = 0;
   try {
     const photos = await dataSource.query<Array<{ id: string; objectKey: string }>>(
-      `SELECT "id", "objectKey" FROM "PhotoSubmission" ORDER BY "submittedAt", "id"`,
+      `SELECT "id", "objectKey" FROM "PhotoSubmission" ${missingOnly ? 'WHERE "previewObjectKey" IS NULL ' : ''}ORDER BY "submittedAt", "id"`,
     );
-    console.log(`Знайдено фото для перегенерації прев’ю: ${photos.length}; розмір Telegram №${preferredSizeIndex + 1}`);
+    console.log(`Знайдено фото для ${missingOnly ? 'створення відсутнього' : 'перегенерації'} прев’ю: ${photos.length}; розмір Telegram №${preferredSizeIndex + 1}`);
     for (const photo of photos) {
       try {
         const original = await imageStore.readImage(photo.objectKey);

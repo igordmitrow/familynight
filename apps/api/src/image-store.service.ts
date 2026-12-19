@@ -79,7 +79,8 @@ export class ImageStoreService {
     const sizes = photoPayload.result?.photo;
     const previewId = sizes?.[preferredSizeIndex]?.file_id ?? sizes?.at(-1)?.file_id;
     if (!photoPayload.ok || !previewId) {
-      throw new ServiceUnavailableException('Не вдалося створити прев’ю фото в Telegram-сховищі.');
+      const reason = photoPayload.description ?? (!photoPayload.ok ? 'Telegram не прийняв фото.' : 'Telegram не повернув жодного file_id фото.');
+      throw new ServiceUnavailableException(`Не вдалося створити прев’ю фото в Telegram-сховищі${photoPayload.error_code ? ` (${photoPayload.error_code})` : ''}: ${reason}`);
     }
 
     // Telegram file URLs contain the bot token and expire, so persist only file_id.
