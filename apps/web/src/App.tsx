@@ -3016,15 +3016,14 @@ function App() {
                         <button
                           type="button"
                           className="gallery-photo"
-                          style={
-                            photo.fileUrl
-                              ? { backgroundImage: `url(${photo.fileUrl})` }
-                              : {}
-                          }
                           aria-busy={!photo.fileUrl}
                           onClick={() => setSelectedPhoto(photo)}
                           aria-label={`Відкрити фото ${i + 1} на весь екран`}
                         >
+                          {photo.fileUrl && <>
+                            <span className="gallery-photo-backdrop" style={{ backgroundImage: `url(${photo.fileUrl})` }} aria-hidden="true" />
+                            <img className="gallery-photo-image" src={photo.fileUrl} alt="" aria-hidden="true" />
+                          </>}
                           {!photo.fileUrl && <span className="gallery-photo-skeleton" aria-hidden="true" />}
                           <span className="gallery-index">
                             {String(i + 1).padStart(2, "0")}
