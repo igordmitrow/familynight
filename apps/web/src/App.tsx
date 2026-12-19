@@ -1551,6 +1551,7 @@ function App() {
   const [galleryLoadingMore, setGalleryLoadingMore] = useState(false);
   const galleryLoadMoreRef = useRef<HTMLDivElement | null>(null);
   const galleryObjectUrlsRef = useRef<string[]>([]);
+  const galleryImageControllerRef = useRef<AbortController | null>(null);
   const galleryRequestingRef = useRef(false);
   const [galleryLikePending, setGalleryLikePending] = useState<Set<string>>(() => new Set());
   const [downloadingLikedPhotos, setDownloadingLikedPhotos] = useState(false);
@@ -1761,10 +1762,16 @@ function App() {
   }, []);
 
   useEffect(() => {
+    const imageController = new AbortController();
+    galleryImageControllerRef.current = imageController;
     setGalleryPhotos([]);
     setGalleryPage(0);
     setGalleryHasMore(true);
     return () => {
+      imageController.abort();
+      if (galleryImageControllerRef.current === imageController) {
+        galleryImageControllerRef.current = null;
+      }
       galleryObjectUrlsRef.current.forEach(URL.revokeObjectURL);
       galleryObjectUrlsRef.current = [];
     };
@@ -1790,15 +1797,18 @@ function App() {
           // Show the cards as soon as their metadata arrives. Fetch each image
           // independently so one slow file doesn't hold the gallery back.
           for (const photo of result.photos) {
+            const imageSignal = galleryImageControllerRef.current?.signal;
             void (async () => {
               try {
                 const image = await fetch(`${API}/photos/${photo.id}/file`, {
                   credentials: "include",
-                  signal: controller.signal,
+                  // Page changes abort the metadata request for the previous
+                  // page, but images from that page should finish loading.
+                  signal: imageSignal,
                 });
                 if (!image.ok) throw new Error("Не вдалося завантажити фото.");
                 const url = URL.createObjectURL(await image.blob());
-                if (controller.signal.aborted) {
+                if (imageSignal?.aborted) {
                   URL.revokeObjectURL(url);
                   return;
                 }
