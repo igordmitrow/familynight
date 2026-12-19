@@ -1784,26 +1784,32 @@ function App() {
         });
         if (!response.ok) throw new Error(response.status === 401 ? "Сесія завершилася. Увійди ще раз." : "Не вдалося завантажити галерею.");
         const result = (await response.json()) as { photos: GalleryPhoto[]; hasMore: boolean };
-        let failedFiles = 0;
-        const loaded = await Promise.all(
-          result.photos.map(async (photo) => {
-            const image = await fetch(`${API}/photos/${photo.id}/file`, {
-              credentials: "include",
-              signal: controller.signal,
-            });
-            if (!image.ok) {
-              failedFiles += 1;
-              return photo;
-            }
-            const url = URL.createObjectURL(await image.blob());
-            galleryObjectUrlsRef.current.push(url);
-            return { ...photo, fileUrl: url };
-          }),
-        );
         if (!controller.signal.aborted) {
-          setGalleryPhotos((current) => galleryPage === 0 ? loaded : [...current, ...loaded]);
+          setGalleryPhotos((current) => galleryPage === 0 ? result.photos : [...current, ...result.photos]);
           setGalleryHasMore(result.hasMore);
-          if (failedFiles > 0) setGalleryError("Деякі фото не завантажилися.");
+          // Show the cards as soon as their metadata arrives. Fetch each image
+          // independently so one slow file doesn't hold the gallery back.
+          for (const photo of result.photos) {
+            void (async () => {
+              try {
+                const image = await fetch(`${API}/photos/${photo.id}/file`, {
+                  credentials: "include",
+                  signal: controller.signal,
+                });
+                if (!image.ok) throw new Error("Не вдалося завантажити фото.");
+                const url = URL.createObjectURL(await image.blob());
+                if (controller.signal.aborted) {
+                  URL.revokeObjectURL(url);
+                  return;
+                }
+                galleryObjectUrlsRef.current.push(url);
+                setGalleryPhotos((current) => current.map((item) => item.id === photo.id ? { ...item, fileUrl: url } : item));
+              } catch {
+                // Leave the photo skeleton visible; the card and its details
+                // remain usable while other images continue loading.
+              }
+            })();
+          }
         }
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -2943,7 +2949,7 @@ function App() {
                     </div>
                   )}
                   <div className="gallery-grid" aria-busy={galleryLoading}>
-                    {galleryLoading
+                    {galleryLoading && galleryPhotos.length === 0
                       ? Array.from({ length: 6 }, (_, index) => (
                           <article
                             className="gallery-skeleton"
@@ -2965,9 +2971,11 @@ function App() {
                               ? { backgroundImage: `url(${photo.fileUrl})` }
                               : {}
                           }
+                          aria-busy={!photo.fileUrl}
                           onClick={() => setSelectedPhoto(photo)}
                           aria-label={`Відкрити фото ${i + 1} на весь екран`}
                         >
+                          {!photo.fileUrl && <span className="gallery-photo-skeleton" aria-hidden="true" />}
                           <span className="gallery-index">
                             {String(i + 1).padStart(2, "0")}
                           </span>

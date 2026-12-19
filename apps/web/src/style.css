@@ -4566,6 +4566,14 @@ a {
   text-align: left;
   cursor: zoom-in;
 }
+.gallery-photo-skeleton {
+  position: absolute;
+  inset: 0;
+  display: block;
+  background: linear-gradient(100deg, #e7e5dc 20%, #f1efe8 42%, #e7e5dc 64%);
+  background-size: 220% 100%;
+  animation: skeleton-shimmer 1.35s ease-in-out infinite;
+}
 .gallery-photo:focus-visible {
   outline: 3px solid #b6684c;
   outline-offset: 3px;
