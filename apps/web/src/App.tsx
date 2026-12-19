@@ -1546,6 +1546,8 @@ function App() {
   const [galleryLoading, setGalleryLoading] = useState(false);
   const [galleryError, setGalleryError] = useState("");
   const [galleryRetry, setGalleryRetry] = useState(0);
+  const [galleryVisibleCount, setGalleryVisibleCount] = useState(5);
+  const galleryLoadMoreRef = useRef<HTMLDivElement | null>(null);
   const [galleryLikePending, setGalleryLikePending] = useState<Set<string>>(() => new Set());
   const [downloadingLikedPhotos, setDownloadingLikedPhotos] = useState(false);
 
@@ -1785,6 +1787,7 @@ function App() {
         );
         if (!controller.signal.aborted) {
           setGalleryPhotos(loaded);
+          setGalleryVisibleCount(5);
           if (failedFiles > 0) setGalleryError("Деякі фото не завантажилися.");
         }
       } catch (error) {
@@ -1800,6 +1803,19 @@ function App() {
       objectUrls.forEach(URL.revokeObjectURL);
     };
   }, [guest, tab, galleryRetry]);
+
+  useEffect(() => {
+    if (tab !== "gallery" || galleryLoading || galleryPhotos.length === 0) return;
+    const target = galleryLoadMoreRef.current;
+    if (!target) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setGalleryVisibleCount((count) => count + 5);
+      }
+    }, { rootMargin: "400px" });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [tab, galleryLoading, galleryPhotos.length, galleryVisibleCount]);
 
   useEffect(() => {
     if (!guest) {
@@ -2920,8 +2936,8 @@ function App() {
                             <div className="skeleton-line skeleton-title" />
                           </article>
                         ))
-                      : galleryPhotos.map((photo, i) => (
-                      <article className="gallery-card" key={photo.id}>
+                      : Array.from({ length: galleryPhotos.length ? galleryVisibleCount : 0 }, (_, i) => galleryPhotos[i % galleryPhotos.length]).map((photo, i) => (
+                      <article className="gallery-card" key={`${photo.id}-${i}`}>
                         <button
                           type="button"
                           className="gallery-photo"
@@ -2974,6 +2990,9 @@ function App() {
                       </article>
                     ))}
                   </div>
+                  {!galleryLoading && galleryPhotos.length > 0 && (
+                    <div ref={galleryLoadMoreRef} aria-hidden="true" style={{ height: 1 }} />
+                  )}
                   {!galleryLoading && !galleryError && galleryPhotos.length === 0 && (
                     <div className="gallery-note">
                       <Image size={16} /> Схвалені фото з’являться тут після
