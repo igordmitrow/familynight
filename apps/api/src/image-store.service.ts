@@ -7,13 +7,22 @@ const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const mediaDirectory = () => resolve(process.cwd(), process.env.MEDIA_DIR ?? '../../.uploads');
 const cacheDirectory = () => resolve(process.cwd(), process.env.MEDIA_CACHE_DIR ?? join(process.env.MEDIA_DIR ?? '../../.uploads', 'cache'));
 
-type TelegramResponse<T> = { ok: boolean; result?: T; description?: string };
+type TelegramResponse<T> = {
+  ok: boolean;
+  result?: T;
+  description?: string;
+  error_code?: number;
+  parameters?: { retry_after?: number };
+};
 type TelegramDocument = { document?: { file_id?: string } };
+type TelegramPhoto = { photo?: Array<{ file_id?: string }> };
 type TelegramFile = { file_path?: string };
 
 @Injectable()
 export class ImageStoreService {
   private readonly pendingDownloads = new Map<string, Promise<{ buffer: Buffer; mimeType: string }>>();
+  private sendQueue: Promise<void> = Promise.resolve();
+  private lastSendAt = 0;
 
   private get botToken() {
     return process.env.TELEGRAM_BOT_TOKEN;
@@ -23,7 +32,7 @@ export class ImageStoreService {
     return process.env.TELEGRAM_STORAGE_CHAT_ID;
   }
 
-  async storeImage(buffer: Buffer, mimeType: string): Promise<string> {
+  async storeImage(buffer: Buffer, mimeType: string): Promise<{ original: string; preview: string }> {
     if (!ALLOWED_MIME_TYPES.has(mimeType)) {
       throw new ServiceUnavailableException('Непідтримуваний формат фото для сховища.');
     }
@@ -36,19 +45,67 @@ export class ImageStoreService {
     form.append('chat_id', this.storageChatId);
     form.append('document', new Blob([new Uint8Array(buffer)], { type: mimeType }), `${randomUUID()}${extension}`);
 
-    const response = await fetch(`https://api.telegram.org/bot${this.botToken}/sendDocument`, {
-      method: 'POST',
-      body: form,
-      signal: AbortSignal.timeout(30_000),
-    });
-    const payload = await response.json() as TelegramResponse<TelegramDocument>;
+    const payload = await this.sendTelegram<TelegramDocument>('sendDocument', form);
     const fileId = payload.result?.document?.file_id;
-    if (!response.ok || !payload.ok || !fileId) {
+    if (!payload.ok || !fileId) {
       throw new ServiceUnavailableException('Не вдалося зберегти фото в Telegram-сховищі.');
     }
 
+    const preview = await this.storePreviewImage(buffer, mimeType);
+
     // Telegram file URLs contain the bot token and expire, so persist only file_id.
-    return `telegram:${mimeType}:${fileId}`;
+    return { original: `telegram:${mimeType}:${fileId}`, preview };
+  }
+
+  async storePreviewImage(buffer: Buffer, mimeType: string): Promise<string> {
+    if (!ALLOWED_MIME_TYPES.has(mimeType)) {
+      throw new ServiceUnavailableException('Непідтримуваний формат фото для сховища.');
+    }
+    if (!this.botToken || !this.storageChatId) {
+      throw new ServiceUnavailableException('Telegram-сховище не налаштоване.');
+    }
+    const extension = mimeType === 'image/jpeg' ? '.jpg' : mimeType === 'image/png' ? '.png' : '.webp';
+    // Telegram's sendPhoto creates a compressed, display-sized copy for the gallery.
+    const photoForm = new FormData();
+    photoForm.append('chat_id', this.storageChatId);
+    photoForm.append('photo', new Blob([new Uint8Array(buffer)], { type: mimeType }), `${randomUUID()}${extension}`);
+    const photoPayload = await this.sendTelegram<TelegramPhoto>('sendPhoto', photoForm);
+    const previewId = photoPayload.result?.photo?.at(-1)?.file_id;
+    if (!photoPayload.ok || !previewId) {
+      throw new ServiceUnavailableException('Не вдалося створити прев’ю фото в Telegram-сховищі.');
+    }
+
+    // Telegram file URLs contain the bot token and expire, so persist only file_id.
+    return `telegram:image/jpeg:${previewId}`;
+  }
+
+  private async sendTelegram<T>(method: string, form: FormData): Promise<TelegramResponse<T>> {
+    let release!: () => void;
+    const previous = this.sendQueue;
+    this.sendQueue = new Promise<void>((resolve) => { release = resolve; });
+    await previous;
+    try {
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        const spacing = 1_100 - (Date.now() - this.lastSendAt);
+        if (spacing > 0) await new Promise((resolve) => setTimeout(resolve, spacing));
+        this.lastSendAt = Date.now();
+
+        const response = await fetch(`https://api.telegram.org/bot${this.botToken}/${method}`, {
+          method: 'POST', body: form, signal: AbortSignal.timeout(30_000),
+        });
+        const payload = await response.json() as TelegramResponse<T>;
+        if (response.status !== 429 && payload.error_code !== 429) return payload;
+
+        const retryAfter = Math.max(1, payload.parameters?.retry_after ?? 1);
+        if (attempt === 5) {
+          throw new ServiceUnavailableException(`Telegram обмежив частоту запитів; повторіть спробу через ${retryAfter} с.`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, retryAfter * 1_000));
+      }
+      throw new ServiceUnavailableException('Не вдалося надіслати фото в Telegram-сховище.');
+    } finally {
+      release();
+    }
   }
 
   async readImage(objectKey: string): Promise<{ buffer: Buffer; mimeType: string }> {

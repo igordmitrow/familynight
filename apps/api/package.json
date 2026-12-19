@@ -10,7 +10,8 @@
     "db:seed": "tsx src/seed.ts",
     "db:sync": "tsx src/sync-database.ts",
     "db:generate": "node --import tsx ../../node_modules/typeorm/cli.js migration:generate src/migrations/Schema -d src/data-source.ts",
-    "db:migrate": "node --import tsx ../../node_modules/typeorm/cli.js migration:run -d src/data-source.ts"
+    "db:migrate": "node --import tsx ../../node_modules/typeorm/cli.js migration:run -d src/data-source.ts",
+    "db:photo-previews": "node --import tsx src/backfill-photo-previews.ts"
   },
   "dependencies": {
     "@nestjs/common": "latest",

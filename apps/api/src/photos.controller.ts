@@ -61,9 +61,9 @@ export class PhotosController {
     const detected = detectImage(file.buffer); if (!detected || detected.mime !== file.mimetype) throw new BadRequestException('Файл не відповідає формату зображення.');
     const assignment = solved ? null : await assignmentForGuest(this.db, guestId);
     if (!solved && !assignment) throw new BadRequestException('Для вашого профілю ще не призначили загадку.');
-    const objectKey = await this.imageStore.storeImage(file.buffer, detected.mime);
+    const { original: objectKey, preview: previewObjectKey } = await this.imageStore.storeImage(file.buffer, detected.mime);
     const status = solved ? PhotoStatus.APPROVED : PhotoStatus.PENDING;
-    const submission = await photoRepo.save(photoRepo.create({ guestId, assignmentId: assignment?.id ?? null, objectKey, caption: null, status, reviewedAt: solved ? new Date() : null }));
+    const submission = await photoRepo.save(photoRepo.create({ guestId, assignmentId: assignment?.id ?? null, objectKey, previewObjectKey, caption: null, status, reviewedAt: solved ? new Date() : null }));
     return { id: submission.id, status: submission.status, submittedAt: submission.submittedAt, addedToGallery: solved };
   }
   @Get('mine') async mySubmission(@Req() request: Request) {
@@ -159,9 +159,10 @@ export class PhotosController {
   }
   @Get(':id/file') async file(@Param('id') id: string, @Req() request: Request, @Res() response: Response) {
     await this.auth.guestIdFromRequest(request);
-    const photo = await this.db.repo(PhotoSubmission).findOne({ where: { id, status: PhotoStatus.APPROVED }, select: { objectKey: true } });
+    const preview = request.query.variant === 'preview';
+    const photo = await this.db.repo(PhotoSubmission).findOne({ where: { id, status: PhotoStatus.APPROVED }, select: { objectKey: true, previewObjectKey: true } });
     if (!photo) throw new NotFoundException('Фото не знайдено.');
-    const image = await this.imageStore.readImage(photo.objectKey);
+    const image = await this.imageStore.readImage(preview ? photo.previewObjectKey ?? photo.objectKey : photo.objectKey);
     response.setHeader('Cache-Control', 'private, max-age=300'); response.setHeader('X-Content-Type-Options', 'nosniff');
     response.type(image.mimeType).send(image.buffer);
   }

@@ -1543,6 +1543,7 @@ function App() {
     useState<PhotoReviewStatus>("NONE");
   const [riddleSolved, setRiddleSolved] = useState(false);
   const [selectedPhoto, setSelectedPhoto] = useState<GalleryPhoto | null>(null);
+  const [selectedPhotoFullUrl, setSelectedPhotoFullUrl] = useState("");
   const [galleryLoading, setGalleryLoading] = useState(false);
   const [galleryError, setGalleryError] = useState("");
   const [galleryRetry, setGalleryRetry] = useState(0);
@@ -1800,7 +1801,7 @@ function App() {
             const imageSignal = galleryImageControllerRef.current?.signal;
             void (async () => {
               try {
-                const image = await fetch(`${API}/photos/${photo.id}/file`, {
+                const image = await fetch(`${API}/photos/${photo.id}/file?variant=preview`, {
                   credentials: "include",
                   // Page changes abort the metadata request for the previous
                   // page, but images from that page should finish loading.
@@ -1895,6 +1896,16 @@ function App() {
 
   useEffect(() => {
     if (!selectedPhoto) return;
+    const controller = new AbortController();
+    let objectUrl = "";
+    setSelectedPhotoFullUrl("");
+    void fetch(`${API}/photos/${selectedPhoto.id}/file`, { credentials: "include", signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Не вдалося завантажити оригінал фото.");
+        objectUrl = URL.createObjectURL(await response.blob());
+        if (!controller.signal.aborted) setSelectedPhotoFullUrl(objectUrl);
+      })
+      .catch(() => undefined);
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") setSelectedPhoto(null);
     };
@@ -1903,6 +1914,8 @@ function App() {
     return () => {
       document.removeEventListener("keydown", closeOnEscape);
       document.body.style.overflow = "";
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [selectedPhoto]);
 
@@ -2065,7 +2078,7 @@ function App() {
     setGalleryError("");
     try {
       const files = await Promise.all(liked.map(async (photo, index) => {
-        const response = await fetch(photo.fileUrl!);
+        const response = await fetch(`${API}/photos/${photo.id}/file`, { credentials: "include" });
         if (!response.ok) throw new Error("Не вдалося завантажити одне з фото.");
         const blob = await response.blob();
         const extension = blob.type === "image/png" ? "png" : blob.type === "image/webp" ? "webp" : "jpg";
@@ -3600,7 +3613,7 @@ function App() {
             <X size={23} />
           </button>
           <img
-            src={selectedPhoto.fileUrl}
+            src={selectedPhotoFullUrl || selectedPhoto.fileUrl}
             alt={selectedPhoto.caption || selectedPhoto.assignment?.riddleText || `Фото від ${selectedPhoto.guest.displayName}`}
             onClick={(event) => event.stopPropagation()}
           />
@@ -3625,10 +3638,10 @@ function App() {
                 <Heart size={17} fill={selectedPhoto.likedByMe ? "currentColor" : "none"} />
                 {selectedPhoto.likedByMe ? "Вподобано" : "Вподобати"} · {selectedPhoto.likeCount}
               </button>
-              {selectedPhoto.fileUrl && (
+              {(selectedPhotoFullUrl || selectedPhoto.fileUrl) && (
                 <a
                   className="lightbox-download"
-                  href={selectedPhoto.fileUrl}
+                  href={selectedPhotoFullUrl || selectedPhoto.fileUrl}
                   download={`simейний-вечір-${selectedPhoto.id}.jpg`}
                 >
                   <Download size={17} /> Завантажити

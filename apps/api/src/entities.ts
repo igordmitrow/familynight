@@ -107,6 +107,7 @@ export class PhotoSubmission extends CuidEntity {
   @Column('text') guestId!: string;
   @Column('text', { nullable: true }) assignmentId!: string | null;
   @Column('text') objectKey!: string;
+  @Column('text', { nullable: true }) previewObjectKey!: string | null;
   @Column('text', { nullable: true }) caption!: string | null;
   @Column({ type: 'enum', enum: PhotoStatus, enumName: 'PhotoStatus', default: PhotoStatus.PENDING }) status!: PhotoStatus;
   @CreateDateColumn({ type: 'timestamp' }) submittedAt!: Date;
