@@ -78,7 +78,10 @@ export class PhotosController {
   }
   @Get() async gallery(@Req() request: Request) {
     const guestId = await this.auth.guestIdFromRequest(request);
-    const records = await this.db.repo(PhotoSubmission).find({ where: { status: PhotoStatus.APPROVED }, order: { submittedAt: 'DESC' }, relations: { assignment: true, guest: true } });
+    const limit = 6;
+    const rawOffset = Number(request.query.offset ?? 0);
+    const offset = Number.isFinite(rawOffset) ? Math.max(0, Math.floor(rawOffset)) : 0;
+    const [records, total] = await this.db.repo(PhotoSubmission).findAndCount({ where: { status: PhotoStatus.APPROVED }, order: { submittedAt: 'DESC', id: 'DESC' }, relations: { assignment: true, guest: true }, skip: offset, take: limit });
     const photoIds = records.map((photo) => photo.id);
     const likeCounts = photoIds.length
       ? await this.db.repo(PhotoLike).createQueryBuilder('like').select('like.photoId', 'photoId').addSelect('COUNT(*)', 'count').where('like.photoId IN (:...photoIds)', { photoIds }).groupBy('like.photoId').getRawMany<{ photoId: string; count: string }>()
@@ -126,7 +129,7 @@ export class PhotosController {
       ? await this.db.repo(Guest).find({ where: { id: In(targetIds) }, select: { id: true, displayName: true, familyName: true } })
       : [];
     const namesById = new Map(targets.map((target) => [target.id, [target.displayName, target.familyName].filter(Boolean).join(' ')]));
-    return records.map((p) => ({
+    const photos = records.map((p) => ({
       id: p.id,
       caption: p.caption,
       submittedAt: p.submittedAt,
@@ -142,6 +145,7 @@ export class PhotosController {
       })),
       guest: { displayName: p.guest.displayName },
     }));
+    return { photos, hasMore: offset + records.length < total };
   }
   @Post(':id/like') async toggleLike(@Param('id') id: string, @Req() request: Request) {
     const guestId = await this.auth.guestIdFromRequest(request);

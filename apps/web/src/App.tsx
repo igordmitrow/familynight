@@ -1546,8 +1546,12 @@ function App() {
   const [galleryLoading, setGalleryLoading] = useState(false);
   const [galleryError, setGalleryError] = useState("");
   const [galleryRetry, setGalleryRetry] = useState(0);
-  const [galleryVisibleCount, setGalleryVisibleCount] = useState(5);
+  const [galleryPage, setGalleryPage] = useState(0);
+  const [galleryHasMore, setGalleryHasMore] = useState(true);
+  const [galleryLoadingMore, setGalleryLoadingMore] = useState(false);
   const galleryLoadMoreRef = useRef<HTMLDivElement | null>(null);
+  const galleryObjectUrlsRef = useRef<string[]>([]);
+  const galleryRequestingRef = useRef(false);
   const [galleryLikePending, setGalleryLikePending] = useState<Set<string>>(() => new Set());
   const [downloadingLikedPhotos, setDownloadingLikedPhotos] = useState(false);
 
@@ -1712,6 +1716,7 @@ function App() {
 
   useEffect(() => {
     const controller = new AbortController();
+    galleryRequestingRef.current = true;
     let active = true;
     setCatalogLoading(true);
     fetch(`${API}/menu`, { signal: controller.signal })
@@ -1756,22 +1761,32 @@ function App() {
   }, []);
 
   useEffect(() => {
+    setGalleryPhotos([]);
+    setGalleryPage(0);
+    setGalleryHasMore(true);
+    return () => {
+      galleryObjectUrlsRef.current.forEach(URL.revokeObjectURL);
+      galleryObjectUrlsRef.current = [];
+    };
+  }, [guest, tab, galleryRetry]);
+
+  useEffect(() => {
     if (!guest || tab !== "gallery") return;
     const controller = new AbortController();
-    let objectUrls: string[] = [];
-    setGalleryLoading(true);
+    if (galleryPage === 0) setGalleryLoading(true);
+    else setGalleryLoadingMore(true);
     setGalleryError("");
     (async () => {
       try {
-        const response = await fetch(`${API}/photos`, {
+        const response = await fetch(`${API}/photos?offset=${galleryPage * 6}`, {
           credentials: "include",
           signal: controller.signal,
         });
         if (!response.ok) throw new Error(response.status === 401 ? "Сесія завершилася. Увійди ще раз." : "Не вдалося завантажити галерею.");
-        const metadata = (await response.json()) as GalleryPhoto[];
+        const result = (await response.json()) as { photos: GalleryPhoto[]; hasMore: boolean };
         let failedFiles = 0;
         const loaded = await Promise.all(
-          metadata.map(async (photo) => {
+          result.photos.map(async (photo) => {
             const image = await fetch(`${API}/photos/${photo.id}/file`, {
               credentials: "include",
               signal: controller.signal,
@@ -1781,13 +1796,13 @@ function App() {
               return photo;
             }
             const url = URL.createObjectURL(await image.blob());
-            objectUrls.push(url);
+            galleryObjectUrlsRef.current.push(url);
             return { ...photo, fileUrl: url };
           }),
         );
         if (!controller.signal.aborted) {
-          setGalleryPhotos(loaded);
-          setGalleryVisibleCount(5);
+          setGalleryPhotos((current) => galleryPage === 0 ? loaded : [...current, ...loaded]);
+          setGalleryHasMore(result.hasMore);
           if (failedFiles > 0) setGalleryError("Деякі фото не завантажилися.");
         }
       } catch (error) {
@@ -1795,27 +1810,31 @@ function App() {
           setGalleryError(error instanceof Error ? error.message : "Не вдалося завантажити галерею.");
         }
       } finally {
-        if (!controller.signal.aborted) setGalleryLoading(false);
+        if (!controller.signal.aborted) {
+          setGalleryLoading(false);
+          setGalleryLoadingMore(false);
+        }
+        galleryRequestingRef.current = false;
       }
     })();
-    return () => {
-      controller.abort();
-      objectUrls.forEach(URL.revokeObjectURL);
-    };
-  }, [guest, tab, galleryRetry]);
+    return () => controller.abort();
+  }, [guest, tab, galleryRetry, galleryPage]);
 
   useEffect(() => {
-    if (tab !== "gallery" || galleryLoading || galleryPhotos.length === 0) return;
+    if (tab !== "gallery" || galleryLoading || galleryLoadingMore || !galleryHasMore || galleryPhotos.length === 0 || galleryError) return;
     const target = galleryLoadMoreRef.current;
     if (!target) return;
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) {
-        setGalleryVisibleCount((count) => count + 5);
+        if (!galleryRequestingRef.current) {
+          galleryRequestingRef.current = true;
+          setGalleryPage((page) => page + 1);
+        }
       }
     }, { rootMargin: "400px" });
     observer.observe(target);
     return () => observer.disconnect();
-  }, [tab, galleryLoading, galleryPhotos.length, galleryVisibleCount]);
+  }, [tab, galleryLoading, galleryLoadingMore, galleryHasMore, galleryPhotos.length, galleryError, galleryPage]);
 
   useEffect(() => {
     if (!guest) {
@@ -2936,7 +2955,7 @@ function App() {
                             <div className="skeleton-line skeleton-title" />
                           </article>
                         ))
-                      : Array.from({ length: galleryPhotos.length ? galleryVisibleCount : 0 }, (_, i) => galleryPhotos[i % galleryPhotos.length]).map((photo, i) => (
+                      : galleryPhotos.map((photo, i) => (
                       <article className="gallery-card" key={`${photo.id}-${i}`}>
                         <button
                           type="button"
@@ -2990,9 +3009,10 @@ function App() {
                       </article>
                     ))}
                   </div>
-                  {!galleryLoading && galleryPhotos.length > 0 && (
+                  {!galleryLoading && !galleryError && galleryPhotos.length > 0 && galleryHasMore && (
                     <div ref={galleryLoadMoreRef} aria-hidden="true" style={{ height: 1 }} />
                   )}
+                  {galleryLoadingMore && <div className="gallery-note">Завантажуємо ще фото…</div>}
                   {!galleryLoading && !galleryError && galleryPhotos.length === 0 && (
                     <div className="gallery-note">
                       <Image size={16} /> Схвалені фото з’являться тут після
