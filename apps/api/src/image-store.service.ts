@@ -32,7 +32,7 @@ export class ImageStoreService {
     return process.env.TELEGRAM_STORAGE_CHAT_ID;
   }
 
-  async storeImage(buffer: Buffer, mimeType: string): Promise<{ original: string; preview: string }> {
+  async storeImage(buffer: Buffer, mimeType: string): Promise<{ original: string; preview: string | null }> {
     if (!ALLOWED_MIME_TYPES.has(mimeType)) {
       throw new ServiceUnavailableException('Непідтримуваний формат фото для сховища.');
     }
@@ -51,7 +51,12 @@ export class ImageStoreService {
       throw new ServiceUnavailableException('Не вдалося зберегти фото в Telegram-сховищі.');
     }
 
-    const preview = await this.storePreviewImage(buffer, mimeType);
+    let preview: string | null = null;
+    try {
+      preview = await this.storePreviewImage(buffer, mimeType);
+    } catch (error) {
+      console.error(`Не вдалося створити прев’ю фото; оригінал збережено: ${error instanceof Error ? error.message : String(error)}`);
+    }
 
     // Telegram file URLs contain the bot token and expire, so persist only file_id.
     return { original: `telegram:${mimeType}:${fileId}`, preview };
