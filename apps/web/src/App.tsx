@@ -1544,6 +1544,8 @@ function App() {
   const [riddleSolved, setRiddleSolved] = useState(false);
   const [selectedPhoto, setSelectedPhoto] = useState<GalleryPhoto | null>(null);
   const [selectedPhotoFullUrl, setSelectedPhotoFullUrl] = useState("");
+  const [selectedPhotoLoadError, setSelectedPhotoLoadError] = useState("");
+  const [downloadingSelectedPhoto, setDownloadingSelectedPhoto] = useState(false);
   const [galleryLoading, setGalleryLoading] = useState(false);
   const [galleryError, setGalleryError] = useState("");
   const [galleryRetry, setGalleryRetry] = useState(0);
@@ -1899,13 +1901,16 @@ function App() {
     const controller = new AbortController();
     let objectUrl = "";
     setSelectedPhotoFullUrl("");
+    setSelectedPhotoLoadError("");
     void fetch(`${API}/photos/${selectedPhoto.id}/file`, { credentials: "include", signal: controller.signal })
       .then(async (response) => {
-        if (!response.ok) throw new Error("Не вдалося завантажити оригінал фото.");
+        if (!response.ok) throw new Error("Не вдалося завантажити оригінал фото. Спробуйте ще раз.");
         objectUrl = URL.createObjectURL(await response.blob());
         if (!controller.signal.aborted) setSelectedPhotoFullUrl(objectUrl);
       })
-      .catch(() => undefined);
+      .catch((error) => {
+        if (!controller.signal.aborted) setSelectedPhotoLoadError(error instanceof Error ? error.message : "Не вдалося завантажити оригінал фото.");
+      });
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") setSelectedPhoto(null);
     };
@@ -2094,6 +2099,28 @@ function App() {
       setGalleryError(error instanceof Error ? error.message : "Не вдалося підготувати архів фото.");
     } finally {
       setDownloadingLikedPhotos(false);
+    }
+  }
+
+  async function downloadSelectedPhoto() {
+    if (!selectedPhoto || downloadingSelectedPhoto) return;
+    setDownloadingSelectedPhoto(true);
+    setSelectedPhotoLoadError("");
+    try {
+      const response = await fetch(`${API}/photos/${selectedPhoto.id}/file`, { credentials: "include" });
+      if (!response.ok) throw new Error("Не вдалося завантажити оригінал фото. Спробуйте ще раз.");
+      const blob = await response.blob();
+      const extension = blob.type === "image/png" ? "png" : blob.type === "image/webp" ? "webp" : "jpg";
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `simейний-вечір-${selectedPhoto.id}.${extension}`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch (error) {
+      setSelectedPhotoLoadError(error instanceof Error ? error.message : "Не вдалося завантажити оригінал фото.");
+    } finally {
+      setDownloadingSelectedPhoto(false);
     }
   }
 
@@ -3617,6 +3644,7 @@ function App() {
             alt={selectedPhoto.caption || selectedPhoto.assignment?.riddleText || `Фото від ${selectedPhoto.guest.displayName}`}
             onClick={(event) => event.stopPropagation()}
           />
+          {selectedPhotoLoadError && <div className="lightbox-error" role="alert">{selectedPhotoLoadError}</div>}
           <div
             className="lightbox-info"
             onClick={(event) => event.stopPropagation()}
@@ -3638,15 +3666,9 @@ function App() {
                 <Heart size={17} fill={selectedPhoto.likedByMe ? "currentColor" : "none"} />
                 {selectedPhoto.likedByMe ? "Вподобано" : "Вподобати"} · {selectedPhoto.likeCount}
               </button>
-              {(selectedPhotoFullUrl || selectedPhoto.fileUrl) && (
-                <a
-                  className="lightbox-download"
-                  href={selectedPhotoFullUrl || selectedPhoto.fileUrl}
-                  download={`simейний-вечір-${selectedPhoto.id}.jpg`}
-                >
-                  <Download size={17} /> Завантажити
-                </a>
-              )}
+              <button type="button" className="lightbox-download" disabled={downloadingSelectedPhoto} onClick={() => void downloadSelectedPhoto()}>
+                <Download size={17} /> {downloadingSelectedPhoto ? "Завантажуємо…" : "Завантажити оригінал"}
+              </button>
             </div>
           </div>
         </div>
