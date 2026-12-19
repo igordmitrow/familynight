@@ -70,7 +70,9 @@ export class ImageStoreService {
     photoForm.append('chat_id', this.storageChatId);
     photoForm.append('photo', new Blob([new Uint8Array(buffer)], { type: mimeType }), `${randomUUID()}${extension}`);
     const photoPayload = await this.sendTelegram<TelegramPhoto>('sendPhoto', photoForm);
-    const previewId = photoPayload.result?.photo?.at(-1)?.file_id;
+    // Prefer Telegram's second size; fall back to the last available size.
+    const sizes = photoPayload.result?.photo;
+    const previewId = sizes?.[1]?.file_id ?? sizes?.at(-1)?.file_id;
     if (!photoPayload.ok || !previewId) {
       throw new ServiceUnavailableException('Не вдалося створити прев’ю фото в Telegram-сховищі.');
     }
