@@ -62,7 +62,7 @@ export class ImageStoreService {
     return { original: `telegram:${mimeType}:${fileId}`, preview };
   }
 
-  async storePreviewImage(buffer: Buffer, mimeType: string): Promise<string> {
+  async storePreviewImage(buffer: Buffer, mimeType: string, preferredSizeIndex = 1): Promise<string> {
     if (!ALLOWED_MIME_TYPES.has(mimeType)) {
       throw new ServiceUnavailableException('Непідтримуваний формат фото для сховища.');
     }
@@ -75,9 +75,9 @@ export class ImageStoreService {
     photoForm.append('chat_id', this.storageChatId);
     photoForm.append('photo', new Blob([new Uint8Array(buffer)], { type: mimeType }), `${randomUUID()}${extension}`);
     const photoPayload = await this.sendTelegram<TelegramPhoto>('sendPhoto', photoForm);
-    // Prefer Telegram's second size; fall back to the last available size.
+    // Prefer the requested Telegram size; fall back to the last available size.
     const sizes = photoPayload.result?.photo;
-    const previewId = sizes?.[1]?.file_id ?? sizes?.at(-1)?.file_id;
+    const previewId = sizes?.[preferredSizeIndex]?.file_id ?? sizes?.at(-1)?.file_id;
     if (!photoPayload.ok || !previewId) {
       throw new ServiceUnavailableException('Не вдалося створити прев’ю фото в Telegram-сховищі.');
     }
